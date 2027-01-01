@@ -5,7 +5,8 @@ import multer from 'multer';
 import { z } from 'zod';
 import { prisma } from '../db.js';
 import { HttpError, requirePermission } from '../middleware.js';
-import { logActivity } from '../audit.js';
+import { logActivity, recordAccess } from '../audit.js';
+import { enterSystemRoom } from '../dataRooms.js';
 import { extractUaceWorkbook, recognizeOfficialEntryPhoto, sniffOfficialEntryFile, validateReviewedEntry } from '../officialEntryForms.js';
 
 const uploadDir = () => path.resolve(process.env.UPLOAD_DIR || path.join(process.cwd(), 'uploads'), 'official-entry-forms');
@@ -156,7 +157,9 @@ async function createImport(req, session, { schoolId = null, schoolName = '' } =
   }
 }
 
-async function readOriginal(item, res) {
+async function readOriginal(req, item, res) {
+  const ref = { entity: 'OfficialEntryImport', entityId: item.id };
+  const dataRoomId = await enterSystemRoom(req, 'ENTRY_FORMS', item.sessionId, { ...ref, name: item.originalName });
   let data;
   try {
     data = await fs.readFile(path.join(uploadDir(), item.storageKey));
@@ -164,6 +167,7 @@ async function readOriginal(item, res) {
     if (error.code === 'ENOENT') throw new HttpError(404, 'The uploaded official form could not be found.');
     throw error;
   }
+  await recordAccess(req, 'official_entries.file_opened', { ...ref, dataRoomId, after: { fileName: item.originalName } });
   res.setHeader('Content-Type', item.mimeType);
   res.setHeader('Content-Disposition', `${item.source === 'PHOTO' ? 'inline' : 'attachment'}; filename="${item.originalName.replace(/[^\w.\- ]/g, '_')}"`);
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -205,7 +209,7 @@ export function registerOfficialEntryPortal(portal) {
         where: { id: req.params.id, source: 'PHOTO', records: { some: { schoolId: req.user.schoolId } } },
       });
       if (!item) throw new HttpError(404, 'Official entry form not found.');
-      await readOriginal(item, res);
+      await readOriginal(req, item, res);
     } catch (error) { next(error); }
   });
 }
@@ -246,7 +250,7 @@ export function registerOfficialEntryStaff(staff) {
     try {
       const item = await prisma.officialEntryImport.findUnique({ where: { id: req.params.id } });
       if (!item) throw new HttpError(404, 'Official entry form not found.');
-      await readOriginal(item, res);
+      await readOriginal(req, item, res);
     } catch (error) { next(error); }
   });
 

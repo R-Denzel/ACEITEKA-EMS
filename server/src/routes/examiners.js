@@ -5,7 +5,8 @@ import multer from 'multer';
 import { z } from 'zod';
 import { prisma } from '../db.js';
 import { requirePermission, HttpError } from '../middleware.js';
-import { logActivity } from '../audit.js';
+import { logActivity, recordAccess } from '../audit.js';
+import { enterSystemRoom } from '../dataRooms.js';
 
 // Documents are kept on private disk storage, never in a public folder. They are only ever
 // returned through the permission-checked routes below.
@@ -47,9 +48,12 @@ const summary = (n) => ({
 });
 const include = { session: true, school: true, documents: true };
 
-async function sendDocument(res, doc) {
+async function sendDocument(req, res, doc) {
+  const ref = { entity: 'UploadedFile', entityId: doc.id };
+  const dataRoomId = await enterSystemRoom(req, 'EXAMINER_DOCUMENTS', doc.nomination.sessionId, { ...ref, name: doc.originalName });
   let data;
   try { data = await fs.readFile(path.join(uploadDir(), doc.storageKey)); } catch { throw new HttpError(404, 'The document file could not be found.'); }
+  await recordAccess(req, 'examiners.document_viewed', { ...ref, dataRoomId, after: { fileName: doc.originalName } });
   res.setHeader('Content-Type', doc.mimeType);
   res.setHeader('Content-Disposition', `attachment; filename="${doc.originalName.replace(/[^\w.\- ]/g, '_')}"`);
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -102,9 +106,9 @@ export function registerExaminerPortal(portal) {
 
   portal.get('/nominations/:id/documents/:docId', async (req, res, next) => {
     try {
-      const doc = await prisma.uploadedFile.findFirst({ where: { id: req.params.docId, nominationId: req.params.id, schoolId: req.user.schoolId } });
+      const doc = await prisma.uploadedFile.findFirst({ where: { id: req.params.docId, nominationId: req.params.id, schoolId: req.user.schoolId }, include: { nomination: true } });
       if (!doc) throw new HttpError(404, 'Document not found.');
-      await sendDocument(res, doc);
+      await sendDocument(req, res, doc);
     } catch (e) { next(e); }
   });
 }
@@ -131,10 +135,9 @@ export function registerExaminerStaff(staff) {
 
   staff.get('/nominations/:id/documents/:docId', requirePermission('examiners.review'), async (req, res, next) => {
     try {
-      const doc = await prisma.uploadedFile.findFirst({ where: { id: req.params.docId, nominationId: req.params.id } });
+      const doc = await prisma.uploadedFile.findFirst({ where: { id: req.params.docId, nominationId: req.params.id }, include: { nomination: true } });
       if (!doc) throw new HttpError(404, 'Document not found.');
-      await logActivity(req, 'examiners.document_viewed', { entity: 'UploadedFile', entityId: doc.id });
-      await sendDocument(res, doc);
+      await sendDocument(req, res, doc);
     } catch (e) { next(e); }
   });
 

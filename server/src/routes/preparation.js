@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { prisma } from '../db.js';
 import { requirePermission, HttpError } from '../middleware.js';
 import { logActivity, recordAccess } from '../audit.js';
+import { enterSystemRoom, getSystemRoom, printingBlock } from '../dataRooms.js';
 
 const materialDir = () => path.resolve(process.env.UPLOAD_DIR || path.join(process.cwd(), 'uploads'), 'exam-materials');
 const materialUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 2 } });
@@ -68,11 +69,13 @@ function documentKind(file) {
 async function sendMaterial(req, res, item, kind, via) {
   const [fileKey, fileName, mimeType] = kind === 'script'
     ? [item.scriptKey, item.scriptName, item.scriptMimeType] : [item.guideKey, item.guideName, item.guideMimeType];
+  const dataRoomId = await enterSystemRoom(req, 'EXAM_MATERIALS', item.sessionId,
+    { entity: 'ExamMaterialSubmission', entityId: item.id, name: fileName }, { printing: via === 'print' });
   let data;
   try { data = await fs.readFile(path.join(materialDir(), fileKey)); }
   catch { throw new HttpError(404, 'The examination document could not be found.'); }
   await recordAccess(req, 'exam_materials.downloaded', {
-    entity: 'ExamMaterialSubmission', entityId: item.id,
+    entity: 'ExamMaterialSubmission', entityId: item.id, dataRoomId,
     after: { kind, via, fileName, sessionId: item.sessionId, subjectCode: item.subjectCode },
   });
   res.setHeader('Content-Type', mimeType);
@@ -365,6 +368,7 @@ export function registerPrinterPortal(staff) {
           }
         }
       }
+      const block = await printingBlock(await getSystemRoom('EXAM_MATERIALS', sessionId), req.user.id);
       const latestMaterials = new Map();
       for (const item of materials) if (!latestMaterials.has(item.subjectCode)) latestMaterials.set(item.subjectCode, item);
       res.json({
@@ -372,6 +376,7 @@ export function registerPrinterPortal(staff) {
         totalApprovedStudents: candidates.length,
         subjects,
         officialPaperCounts: [...paperCounts.values()].sort((a, b) => a.subjectCode.localeCompare(b.subjectCode) || a.paperNumber - b.paperNumber),
+        materialsBlocked: block?.message ?? null,
         materials: [...latestMaterials.values()].map(materialSummary),
       });
     } catch (e) { next(e); }

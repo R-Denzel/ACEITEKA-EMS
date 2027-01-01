@@ -3,6 +3,7 @@ import { CheckCircle2, FileImage, FileSpreadsheet, Plus, Upload } from 'lucide-r
 import { api } from '../api';
 import { useAuth } from '../auth';
 import PageHeader from '../components/PageHeader';
+import FileLink from '../components/FileLink';
 import StatusBadge from '../components/StatusBadge';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -199,8 +200,8 @@ export default function OfficialEntries() {
               </div>
               {selected.reviewNote && <p className="mt-3 rounded-md bg-amber-50 p-3 text-sm text-amber-900">{selected.reviewNote}</p>}
               {canViewSource && (selected.source === 'PHOTO'
-                ? <img className="mt-4 max-h-[34rem] w-auto rounded border border-line object-contain" src={selectedFileUrl} alt="Uploaded official entry form for cross-checking" />
-                : <a className="mt-3 inline-block text-sm font-medium text-teal underline" href={selectedFileUrl}>Download original workbook</a>)}
+                ? <img className="mt-4 max-h-[34rem] w-auto rounded border border-line object-contain" src={selectedFileUrl} onError={() => setError('The original form could not be shown. Its data room may be locked.')} alt="Uploaded official entry form for cross-checking" />
+                : <FileLink className="mt-3 text-sm font-medium text-teal underline" path={selectedFileUrl.replace(/^\/api/, '')} fileName={selected.originalName}>Download original workbook</FileLink>)}
             </div>
 
             {selected.records.map((record) => {

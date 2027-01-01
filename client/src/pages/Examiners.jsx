@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../auth';
 import PageHeader from '../components/PageHeader';
+import FileLink from '../components/FileLink';
 import StatusBadge, { STATUS_LABELS } from '../components/StatusBadge';
 
 const Docs = ({ docs, base }) => docs.length === 0 ? <span className="text-slate">No documents attached</span> : (
-  <ul className="list-disc pl-4">{docs.map((d) => <li key={d.id}><a className="font-medium text-teal underline" href={`${base}/documents/${d.id}`}>{d.name}</a></li>)}</ul>
+  <ul className="list-disc pl-4">{docs.map((d) => <li key={d.id}><FileLink path={`${base}/documents/${d.id}`} fileName={d.name}>{d.name}</FileLink></li>)}</ul>
 );
 
 // ---------- School: Recommend Examiners ----------
@@ -115,7 +116,7 @@ function StaffNominations() {
             <div><dt className="text-slate">Email / phone</dt><dd>{open.email || '-'} / {open.phone || '-'}</dd></div>
             <div className="sm:col-span-2"><dt className="text-slate">Qualifications</dt><dd>{open.qualifications}</dd></div>
             <div className="sm:col-span-2"><dt className="text-slate">Experience</dt><dd>{open.experience || '-'}</dd></div>
-            <div className="sm:col-span-2"><dt className="text-slate">Documents</dt><dd><Docs docs={open.documents} base={`/api/nominations/${open.id}`} /></dd></div>
+            <div className="sm:col-span-2"><dt className="text-slate">Documents</dt><dd><Docs docs={open.documents} base={`/nominations/${open.id}`} /></dd></div>
           </dl>
           {actionable && (
             <div className="mt-4 space-y-3">

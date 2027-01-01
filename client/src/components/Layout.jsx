@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
-import { Home, School, History, CalendarDays, BookOpen, ClipboardCheck, Users, LogOut, Menu, X, UserCheck, UserPlus, FileCheck, Megaphone, Mail, BarChart3, KeyRound, Printer, ClipboardList, FileLock2 } from 'lucide-react';
+import { Home, School, History, CalendarDays, BookOpen, ClipboardCheck, Users, LogOut, Menu, X, UserCheck, UserPlus, FileCheck, Megaphone, Mail, BarChart3, KeyRound, Printer, ClipboardList, FileLock2, Vault } from 'lucide-react';
 import { useAuth } from '../auth';
 import ThemeSelector from './ThemeSelector';
 
@@ -11,6 +11,7 @@ const STAFF_NAV = [
   { to: '/sessions', label: 'Examination Sessions', icon: CalendarDays, perm: 'schools.view' },
   { to: '/preparation', label: 'Preparation Pipeline', icon: ClipboardList, anyOf: ['pipeline.manage', 'entries.remind'] },
   { to: '/exam-materials', label: 'Review Exam Materials', icon: FileLock2, perm: 'materials.review' },
+  { to: '/data-rooms', label: 'Data Rooms', icon: Vault },
   { to: '/printer', label: 'Printing Dashboard', icon: Printer, perm: 'print.view' },
   { to: '/setter', label: 'Exam Setter Workspace', icon: FileCheck, perm: 'materials.submit' },
   { to: '/subjects', label: 'Subjects and Subject Groups', icon: BookOpen, perm: 'schools.view' },
@@ -32,6 +33,7 @@ const SCHOOL_NAV = [
   { to: '/school/official-entry-forms', label: 'Official Entry Summary', icon: FileCheck, perm: 'students.upload' },
   { to: '/school/examiners', label: 'Recommend Examiners', icon: UserCheck, perm: 'examiners.nominate' },
   { to: '/school/results', label: 'My Results', icon: FileCheck, perm: 'school.portal' },
+  { to: '/data-rooms', label: 'Data Rooms', icon: Vault, perm: 'school.portal' },
   { to: '/school/announcements', label: 'Announcements', icon: Megaphone, perm: 'school.portal' },
   { to: '/school/messages', label: 'Messages', icon: Mail, perm: 'school.portal' },
 ];

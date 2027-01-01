@@ -24,6 +24,8 @@ import ExamSetter from './pages/ExamSetter';
 import ExamMaterials from './pages/ExamMaterials';
 import PrinterDashboard from './pages/PrinterDashboard';
 import OfficialEntries from './pages/OfficialEntries';
+import DataRooms from './pages/DataRooms';
+import DataRoom from './pages/DataRoom';
 
 const RESULTS_ANY = ['results.enter', 'results.review', 'results.approve', 'results.release'];
 function Protected({ children, permission, anyOf }) {
@@ -55,6 +57,8 @@ export default function App() {
         <Route path="/exam-materials" element={<Protected permission="materials.review"><ExamMaterials /></Protected>} />
         <Route path="/printer" element={<Protected permission="print.view"><PrinterDashboard /></Protected>} />
         <Route path="/setter" element={<Protected permission="materials.submit"><ExamSetter /></Protected>} />
+        <Route path="/data-rooms" element={<DataRooms />} />
+        <Route path="/data-rooms/:id" element={<DataRoom />} />
         <Route path="/subjects" element={<Protected permission="schools.view"><Subjects /></Protected>} />
         <Route path="/student-entries" element={<Protected permission="students.view"><StudentEntries /></Protected>} />
         <Route path="/official-entry-forms" element={<Protected permission="students.view"><OfficialEntries /></Protected>} />

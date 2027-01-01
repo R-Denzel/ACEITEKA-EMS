@@ -25,3 +25,24 @@ export async function allSchools() {
   const rest = await Promise.all(Array.from({ length: Math.ceil(first.total / 100) - 1 }, (_, i) => api(`/schools?pageSize=100&page=${i + 2}`)));
   return { items: [first, ...rest].flatMap((p) => p.items) };
 }
+
+// Fetches a protected file, so a refusal (locked room, not released yet) can be shown as a message on the page.
+export async function fetchFile(path) {
+  let res;
+  try { res = await fetch(`/api${path}`, { credentials: 'include' }); }
+  catch { throw new ApiError(0, 'Cannot reach the server. Check your internet connection and try again.'); }
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, data.error || 'The document could not be opened. Please try again.');
+  }
+  return res.blob();
+}
+
+export async function downloadFile(path, fileName) {
+  const url = URL.createObjectURL(await fetchFile(path));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}

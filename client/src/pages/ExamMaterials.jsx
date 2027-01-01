@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, Download, RotateCcw } from 'lucide-react';
 import { api } from '../api';
 import PageHeader from '../components/PageHeader';
+import FileLink from '../components/FileLink';
 import StatusBadge from '../components/StatusBadge';
 
 export default function ExamMaterials() {
@@ -59,8 +60,8 @@ export default function ExamMaterials() {
               <StatusBadge status={item.status} />
             </div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <a className="flex items-center gap-2 rounded-lg border border-line p-3 text-sm font-medium text-teal underline" href={`/api/exam-materials/${item.id}/script`}><Download size={16} /> Exam script: {item.scriptName}</a>
-              <a className="flex items-center gap-2 rounded-lg border border-line p-3 text-sm font-medium text-teal underline" href={`/api/exam-materials/${item.id}/guide`}><Download size={16} /> Marking guide: {item.guideName}</a>
+              <FileLink className="flex w-full items-center gap-2 rounded-lg border border-line p-3 text-sm font-medium text-teal underline" path={`/exam-materials/${item.id}/script`} fileName={item.scriptName}><Download size={16} /> Exam script: {item.scriptName}</FileLink>
+              <FileLink className="flex w-full items-center gap-2 rounded-lg border border-line p-3 text-sm font-medium text-teal underline" path={`/exam-materials/${item.id}/guide`} fileName={item.guideName}><Download size={16} /> Marking guide: {item.guideName}</FileLink>
             </div>
             {item.status !== 'APPROVED' && (
               <div className="mt-4">
