@@ -1,13 +1,15 @@
 import multer from 'multer';
+import { ResultStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../db.js';
 import { requirePermission, HttpError } from '../middleware.js';
 import { logActivity } from '../audit.js';
+import { paging, statusFilter } from '../paging.js';
 import { parseCsv, sniffType, csvEscape } from '../studentFile.js';
 
 // Chain: entered (SUBMITTED_FOR_CHECK) -> CHECKED -> APPROVED -> RELEASED to schools.
 // Separation of duties: the person who entered cannot check or approve; the checker cannot approve.
-export const MARK_MIN = 0, MARK_MAX = 100;
+export const MARK_MIN = 0;
 
 // One file must hold every student taking the subject, so this has to cover a whole national subject.
 export const MAX_MARK_ROWS = 100_000;
@@ -63,7 +65,7 @@ async function saveMarks({ sessionId, subjectCode, paperCode, schoolId, userId, 
 }
 
 /** Check an uploaded marks sheet against the official student register. Pure function, returns errors per row. */
-export function validateMarks(rows, candidates) {
+export function validateMarks(rows, candidates, maxMark) {
   const byReg = new Map(candidates.map((c) => [c.registrationNumber.toUpperCase(), c]));
   const seen = new Map(); const errors = []; const good = [];
   for (const { rowNumber, reg, mark } of rows) {
@@ -75,7 +77,7 @@ export function validateMarks(rows, candidates) {
     const cand = byReg.get(key);
     if (!cand) { err('This registration number is not an approved student taking this subject.'); continue; }
     if (mark === '') { err('The mark is missing.'); continue; }
-    if (!/^\d{1,3}$/.test(mark) || Number(mark) < MARK_MIN || Number(mark) > MARK_MAX) { err(`The mark must be a whole number from ${MARK_MIN} to ${MARK_MAX}.`); continue; }
+    if (!/^\d{1,4}$/.test(mark) || Number(mark) < MARK_MIN || Number(mark) > maxMark) { err(`The mark must be a whole number from ${MARK_MIN} to ${maxMark}.`); continue; }
     good.push({ candidateId: cand.id, mark: Number(mark) });
   }
   for (const c of candidates) if (!seen.has(c.registrationNumber.toUpperCase()))
@@ -198,9 +200,14 @@ export function registerResultsStaff(staff) {
 
   staff.get('/result-batches', view, async (req, res, next) => {
     try {
-      const where = {}; if (req.query.status) where.status = String(req.query.status); if (req.query.sessionId) where.sessionId = String(req.query.sessionId);
-      const items = await prisma.resultBatch.findMany({ where, orderBy: { createdAt: 'desc' }, take: 200, include: { session: true, school: { select: { name: true } }, distributions: true, _count: { select: { results: true } } } });
-      res.json({ items: items.map(batchSummary) });
+      const where = statusFilter(req, ResultStatus); if (req.query.sessionId) where.sessionId = String(req.query.sessionId);
+      if (req.query.subjectCode) where.subjectCode = String(req.query.subjectCode);
+      const { skip, take, page, pageSize } = paging(req);
+      const [items, total] = await Promise.all([
+        prisma.resultBatch.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip, take, include: { session: true, school: { select: { name: true } }, _count: { select: { results: true } } } }),
+        prisma.resultBatch.count({ where }),
+      ]);
+      res.json({ items: items.map(batchSummary), total, page, pageSize });
     } catch (e) { next(e); }
   });
 
@@ -229,7 +236,8 @@ export function registerResultsStaff(staff) {
       });
       if (!b) throw new HttpError(404, 'Results not found.');
       const matching = await prisma.result.count({ where: { batchId: b.id, ...where } });
-      res.json({ ...batchSummary(b), page, pageSize, matching, distributions: b.distributions.map((d) => ({ school: d.school.name, releasedAt: d.releasedAt, firstViewedAt: d.firstViewedAt, downloadCount: d.downloadCount })),
+      const subject = await prisma.subject.findUnique({ where: { code: b.subjectCode }, select: { maxMark: true } });
+      res.json({ ...batchSummary(b), maxMark: subject?.maxMark ?? 100, page, pageSize, matching, distributions: b.distributions.map((d) => ({ school: d.school.name, releasedAt: d.releasedAt, firstViewedAt: d.firstViewedAt, downloadCount: d.downloadCount })),
         results: b.results.map((r) => ({ id: r.id, registrationNumber: r.candidate.registrationNumber, fullName: r.candidate.fullName, school: r.candidate.school.name, mark: r.mark, corrections: r.corrections })) });
     } catch (e) { next(e); }
   });
@@ -260,7 +268,7 @@ export function registerResultsStaff(staff) {
       if (!subject.papers.length && paperCode) throw new HttpError(400, 'This subject has no papers configured.');
       const candidates = (await prisma.candidate.findMany({ where: { sessionId, subjectCodes: { has: subjectCode } }, select: { id: true, registrationNumber: true } }));
       if (candidates.length === 0) throw new HttpError(400, 'No approved students take this subject in this session.');
-      const { errors, good } = validateMarks(rows.slice(1).map((r, i) => ({ rowNumber: i + 2, reg: (r[ri] ?? '').trim(), mark: (r[mi] ?? '').trim() })), candidates);
+      const { errors, good } = validateMarks(rows.slice(1).map((r, i) => ({ rowNumber: i + 2, reg: (r[ri] ?? '').trim(), mark: (r[mi] ?? '').trim() })), candidates, subject.maxMark);
       if (errors.length) return res.status(422).json({ error: `${errors.length} problem(s) found. Nothing was saved. Fix the file and upload it again.`, errors: errors.slice(0, 500) });
 
       const batch = await saveMarks({ sessionId, subjectCode, paperCode, schoolId: null, userId: req.user.id, good });
@@ -312,36 +320,62 @@ export function registerResultsStaff(staff) {
   });
 
   // ----- Corrections to a single mark: requested by one person, approved by another -----
+  // Only the newest request for a mark can be approved, and only while the mark is still the one it set out to change.
+  const maxMarkOf = async (subjectCode) => (await prisma.subject.findUnique({ where: { code: subjectCode }, select: { maxMark: true } }))?.maxMark ?? 100;
+  const withinMax = (mark, max) => { if (mark > max) throw new HttpError(400, `The highest mark for this subject is ${max}.`); };
+
   staff.post('/result-corrections', requirePermission('results.enter'), async (req, res, next) => {
     try {
-      const b = z.object({ resultId: z.string().min(1), newMark: z.number().int().min(MARK_MIN).max(MARK_MAX), reason: z.string().trim().min(5, 'Explain the reason for the correction.') }).parse(req.body);
+      const b = z.object({ resultId: z.string().min(1), newMark: z.number().int().min(MARK_MIN), reason: z.string().trim().min(5, 'Explain the reason for the correction.') }).parse(req.body);
       const r = await prisma.result.findUnique({ where: { id: b.resultId }, include: { batch: true } });
       if (!r) throw new HttpError(404, 'Result not found.');
       if (!['APPROVED', 'RELEASED'].includes(r.batch.status)) throw new HttpError(409, 'Corrections are for approved or released results. Before that, upload the file again.');
-      const c = await prisma.resultCorrection.create({ data: { resultId: r.id, oldMark: r.mark, newMark: b.newMark, reason: b.reason, correctedById: req.user.id } });
-      await logActivity(req, 'results.correction_requested', { entity: 'ResultCorrection', entityId: c.id, after: { old: r.mark, new: b.newMark } });
+      withinMax(b.newMark, await maxMarkOf(r.batch.subjectCode));
+      const c = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Result" WHERE id = ${r.id} FOR UPDATE`;
+        const { mark } = await tx.result.findUniqueOrThrow({ where: { id: r.id } });
+        await tx.resultCorrection.updateMany({ where: { resultId: r.id, status: 'PENDING' }, data: { status: 'REPLACED' } });
+        return tx.resultCorrection.create({ data: { resultId: r.id, oldMark: mark, newMark: b.newMark, reason: b.reason, correctedById: req.user.id } });
+      });
+      await logActivity(req, 'results.correction_requested', { entity: 'ResultCorrection', entityId: c.id, after: { old: c.oldMark, new: b.newMark } });
       res.status(201).json(c);
     } catch (e) { next(e); }
   });
 
   staff.get('/result-corrections', view, async (req, res, next) => {
-    try { res.json({ items: await prisma.resultCorrection.findMany({ where: req.query.pending ? { approvedById: null } : {}, orderBy: { createdAt: 'desc' }, take: 200, include: { result: { include: { candidate: { select: { registrationNumber: true, fullName: true } }, batch: { select: { subjectCode: true } } } } } }) }); } catch (e) { next(e); }
+    try {
+      const where = req.query.pending ? { status: 'PENDING' } : {};
+      const { skip, take, page, pageSize } = paging(req);
+      const [items, total] = await Promise.all([
+        prisma.resultCorrection.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip, take, include: { result: { include: { candidate: { select: { registrationNumber: true, fullName: true } }, batch: { select: { subjectCode: true, paperCode: true } } } } } }),
+        prisma.resultCorrection.count({ where }),
+      ]);
+      const people = await prisma.user.findMany({ where: { id: { in: [...new Set(items.map((i) => i.correctedById))] } }, select: { id: true, fullName: true } });
+      const name = Object.fromEntries(people.map((u) => [u.id, u.fullName]));
+      res.json({ items: items.map((i) => ({ ...i, requestedBy: name[i.correctedById] ?? null })), total, page, pageSize });
+    } catch (e) { next(e); }
   });
 
-  staff.post('/result-corrections/:id/approve', requirePermission('results.approve'), async (req, res, next) => {
+  const decide = (action, status) => staff.post(`/result-corrections/:id/${action}`, requirePermission('results.approve'), async (req, res, next) => {
     try {
-      const c = await prisma.resultCorrection.findUnique({ where: { id: req.params.id } });
+      const c = await prisma.resultCorrection.findUnique({ where: { id: req.params.id }, include: { result: { include: { batch: true } } } });
       if (!c) throw new HttpError(404, 'Correction not found.');
-      if (c.approvedById) throw new HttpError(409, 'This correction was already approved.');
-      if (c.correctedById === req.user.id) throw new HttpError(403, 'You requested this correction, so someone else must approve it.');
-      await prisma.$transaction([
-        prisma.result.update({ where: { id: c.resultId }, data: { mark: c.newMark } }),
-        prisma.resultCorrection.update({ where: { id: c.id }, data: { approvedById: req.user.id } }),
-      ]);
-      await logActivity(req, 'results.correction_approved', { entity: 'ResultCorrection', entityId: c.id, before: { mark: c.oldMark }, after: { mark: c.newMark } });
+      if (c.correctedById === req.user.id) throw new HttpError(403, 'You requested this correction, so someone else must decide on it.');
+      if (status === 'APPROVED') withinMax(c.newMark, await maxMarkOf(c.result.batch.subjectCode));
+      await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Result" WHERE id = ${c.resultId} FOR UPDATE`;
+        const { count } = await tx.resultCorrection.updateMany({ where: { id: c.id, status: 'PENDING' }, data: { status, ...(status === 'APPROVED' ? { approvedById: req.user.id } : {}) } });
+        if (!count) throw new HttpError(409, 'This correction was already decided, or a newer request has replaced it.');
+        if (status !== 'APPROVED') return;
+        const changed = await tx.result.updateMany({ where: { id: c.resultId, mark: c.oldMark }, data: { mark: c.newMark } });
+        if (!changed.count) throw new HttpError(409, 'The mark has changed since this correction was requested. Reject it and ask for a new one.');
+      });
+      await logActivity(req, `results.correction_${status.toLowerCase()}`, { entity: 'ResultCorrection', entityId: c.id, before: { mark: c.oldMark }, after: status === 'APPROVED' ? { mark: c.newMark } : { mark: c.oldMark } });
       res.json({ ok: true });
     } catch (e) { next(e); }
   });
+  decide('approve', 'APPROVED');
+  decide('reject', 'REJECTED');
 }
 
 // =========== School side: only released results, only the school's own students ===========

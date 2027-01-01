@@ -2,9 +2,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
+import { ExamMaterialStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../db.js';
 import { requirePermission, HttpError } from '../middleware.js';
+import { paging, statusFilter } from '../paging.js';
 import { logActivity, recordAccess } from '../audit.js';
 
 const materialDir = () => path.resolve(process.env.UPLOAD_DIR || path.join(process.cwd(), 'uploads'), 'exam-materials');
@@ -218,14 +220,17 @@ export function registerPreparationStaff(staff) {
 
   staff.get('/exam-materials', requirePermission('materials.review'), async (req, res, next) => {
     try {
-      const where = {};
+      const where = statusFilter(req, ExamMaterialStatus);
       if (req.query.sessionId) where.sessionId = String(req.query.sessionId);
-      if (req.query.status) where.status = String(req.query.status);
-      const items = await prisma.examMaterialSubmission.findMany({
-        where, orderBy: { createdAt: 'desc' }, take: 200,
-        include: { session: true, submittedBy: { select: { id: true, fullName: true } } },
-      });
-      res.json({ items: items.map(materialSummary) });
+      const { skip, take, page, pageSize } = paging(req);
+      const [items, total] = await Promise.all([
+        prisma.examMaterialSubmission.findMany({
+          where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip, take,
+          include: { session: true, submittedBy: { select: { id: true, fullName: true } } },
+        }),
+        prisma.examMaterialSubmission.count({ where }),
+      ]);
+      res.json({ items: items.map(materialSummary), total, page, pageSize });
     } catch (e) { next(e); }
   });
 

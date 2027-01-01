@@ -88,7 +88,7 @@ test('UACE workbook upload is reviewed, approved, and shown in print planning', 
   await expect(page.getByRole('status')).toContainText('Reviewed totals saved');
   await page.getByRole('button', { name: 'Approve reviewed softcopy' }).click();
   await expect(page.getByRole('status')).toContainText('stored as approved softcopy records');
-  await expect(page.getByText('Approved', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Approved', { exact: true }).filter({ visible: true }).first()).toBeVisible();
 
   const printerContext = await browser.newContext();
   try {

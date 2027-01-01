@@ -2,9 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import multer from 'multer';
+import { OfficialEntryStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../db.js';
 import { HttpError, requirePermission } from '../middleware.js';
+import { paging, statusFilter } from '../paging.js';
 import { logActivity } from '../audit.js';
 import { extractUaceWorkbook, recognizeOfficialEntryPhoto, sniffOfficialEntryFile, validateReviewedEntry } from '../officialEntryForms.js';
 
@@ -211,14 +213,15 @@ export function registerOfficialEntryPortal(portal) {
 }
 
 export function registerOfficialEntryStaff(staff) {
-  staff.get('/official-entry-imports', requirePermission('students.view'), async (_req, res, next) => {
+  staff.get('/official-entry-imports', requirePermission('students.view'), async (req, res, next) => {
     try {
-      const items = await prisma.officialEntryImport.findMany({
-        orderBy: { createdAt: 'desc' },
-        take: 100,
-        include: importInclude,
-      });
-      res.json({ items: items.map(publicImport) });
+      const where = statusFilter(req, OfficialEntryStatus);
+      const { skip, take, page, pageSize } = paging(req);
+      const [items, total] = await Promise.all([
+        prisma.officialEntryImport.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip, take, include: importInclude }),
+        prisma.officialEntryImport.count({ where }),
+      ]);
+      res.json({ items: items.map(publicImport), total, page, pageSize });
     } catch (error) { next(error); }
   });
 

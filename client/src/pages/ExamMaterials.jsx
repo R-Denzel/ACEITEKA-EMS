@@ -1,24 +1,21 @@
 import { useEffect, useState } from 'react';
 import { Check, Download, RotateCcw } from 'lucide-react';
-import { api } from '../api';
+import { api, query } from '../api';
 import PageHeader from '../components/PageHeader';
+import Pager from '../components/Pager';
 import StatusBadge from '../components/StatusBadge';
 
 export default function ExamMaterials() {
   const [sessions, setSessions] = useState([]);
   const [sessionId, setSessionId] = useState('');
-  const [items, setItems] = useState([]);
+  const [list, setList] = useState(null);
+  const items = list?.items ?? [];
   const [notes, setNotes] = useState({});
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busyId, setBusyId] = useState('');
 
-  const loadItems = (id = sessionId) => {
-    if (!id) return;
-    api(`/exam-materials?sessionId=${encodeURIComponent(id)}`)
-      .then(({ items: submissions }) => setItems(submissions))
-      .catch((err) => setError(err.message));
-  };
+  const loadItems = (page = list?.page) => api(`/exam-materials${query({ sessionId, page })}`).then(setList).catch((err) => setError(err.message));
   useEffect(() => {
     api('/sessions')
       .then(({ items: sessionsList }) => {
@@ -27,7 +24,7 @@ export default function ExamMaterials() {
       })
       .catch((err) => setError(err.message));
   }, []);
-  useEffect(() => { if (sessionId) loadItems(sessionId); }, [sessionId]);
+  useEffect(() => { if (sessionId) loadItems(1); }, [sessionId]);
 
   async function review(item, status) {
     setBusyId(item.id); setError(''); setNotice('');
@@ -78,6 +75,7 @@ export default function ExamMaterials() {
         ))}
         {items.length === 0 && <div className="card text-center text-sm text-slate">No setter materials submitted for this session yet.</div>}
       </div>
+      <Pager data={list} onPage={loadItems} />
     </>
   );
 }

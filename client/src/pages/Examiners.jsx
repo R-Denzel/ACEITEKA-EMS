@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { api, query } from '../api';
 import { useAuth } from '../auth';
 import PageHeader from '../components/PageHeader';
+import Pager from '../components/Pager';
 import StatusBadge, { STATUS_LABELS } from '../components/StatusBadge';
 
 const Docs = ({ docs, base }) => docs.length === 0 ? <span className="text-slate">No documents attached</span> : (
@@ -84,8 +85,8 @@ function StaffNominations() {
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
-  const load = () => api(`/nominations${status ? `?status=${status}` : ''}`).then((d) => setList(d.items)).catch((e) => setError(e.message));
-  useEffect(() => { load(); }, [status]);
+  const load = (page = list?.page) => api(`/nominations${query({ status, page })}`).then(setList).catch((e) => setError(e.message));
+  useEffect(() => { load(1); }, [status]);
   const show = (id) => { setNote(''); setError(''); setMsg(''); api(`/nominations/${id}`).then(setOpen); };
   async function act(action) {
     setError(''); setMsg('');
@@ -134,11 +135,12 @@ function StaffNominations() {
         <table className="w-full text-left text-sm">
           <thead className="border-b border-line bg-page text-slate"><tr><th className="p-3">Name</th><th className="p-3">Subject</th><th className="p-3">School</th><th className="p-3">Status</th><th className="p-3"></th></tr></thead>
           <tbody>
-            {list?.map((n) => (<tr key={n.id} className="border-b border-line last:border-0"><td className="p-3">{n.fullName}</td><td className="p-3 font-mono text-xs">{n.subjectCode}</td><td className="p-3">{n.school.name}</td><td className="p-3"><StatusBadge status={n.status} /></td><td className="p-3"><button className="btn-ghost" onClick={() => show(n.id)}>Open</button></td></tr>))}
-            {list?.length === 0 && <tr><td colSpan="5" className="p-6 text-center text-slate">No recommendations match.</td></tr>}
+            {list?.items.map((n) => (<tr key={n.id} className="border-b border-line last:border-0"><td className="p-3">{n.fullName}</td><td className="p-3 font-mono text-xs">{n.subjectCode}</td><td className="p-3">{n.school.name}</td><td className="p-3"><StatusBadge status={n.status} /></td><td className="p-3"><button className="btn-ghost" onClick={() => show(n.id)}>Open</button></td></tr>))}
+            {list?.items.length === 0 && <tr><td colSpan="5" className="p-6 text-center text-slate">No recommendations match.</td></tr>}
           </tbody>
         </table>
       </div>
+      <Pager data={list} onPage={load} />
     </>
   );
 }

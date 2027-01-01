@@ -1,6 +1,5 @@
-import ExcelJS from 'exceljs';
-import { Readable } from 'node:stream';
 import { HttpError } from './middleware.js';
+import { parseExcel } from './excel.js';
 
 export const TEMPLATE_HEADERS = ['registration_number', 'full_name', 'date_of_birth', 'gender', 'subjects'];
 export const MAX_ROWS = 5000;
@@ -37,30 +36,11 @@ export function parseCsv(text) {
   return rows;
 }
 
-async function parseXlsx(buf) {
-  const wb = new ExcelJS.Workbook();
-  try { await wb.xlsx.read(Readable.from(buf)); } catch { throw new HttpError(400, 'We could not read this Excel file. Please use the official template and save it as .xlsx.'); }
-  const ws = wb.worksheets[0];
-  if (!ws) throw new HttpError(400, 'The Excel file has no sheets.');
-  const rows = [];
-  ws.eachRow({ includeEmpty: false }, (r) => {
-    const vals = [];
-    for (let c = 1; c <= TEMPLATE_HEADERS.length; c++) {
-      let v = r.getCell(c).value;
-      if (v instanceof Date) v = v.toISOString().slice(0, 10);
-      else if (v && typeof v === 'object') v = v.text ?? v.result ?? '';
-      vals.push(v == null ? '' : String(v));
-    }
-    rows.push(vals);
-  });
-  return rows;
-}
-
 // Returns [{ rowNumber, data }] where data uses the template headers.
 export async function readStudentFile(buf) {
   const type = sniffType(buf);
   if (!type) throw new HttpError(400, 'This file type is not allowed. Please upload a CSV or Excel (.xlsx) file.');
-  const rows = type === 'xlsx' ? await parseXlsx(buf) : parseCsv(buf.toString('utf8'));
+  const rows = type === 'xlsx' ? await parseExcel('students', buf, TEMPLATE_HEADERS.length) : parseCsv(buf.toString('utf8'));
   if (rows.length === 0) throw new HttpError(400, 'The file is empty.');
   const header = rows[0].map((h) => h.trim().toLowerCase());
   const missing = TEMPLATE_HEADERS.filter((h) => !header.includes(h));

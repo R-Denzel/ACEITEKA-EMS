@@ -1,8 +1,11 @@
 import multer from 'multer';
+import { SubmissionStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../db.js';
 import { requirePermission, HttpError } from '../middleware.js';
 import { logActivity } from '../audit.js';
+import { paging, statusFilter } from '../paging.js';
+import { registrationClosedReason } from '../registration.js';
 import { readStudentFile, validateRows, TEMPLATE_HEADERS, csvEscape } from '../studentFile.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
@@ -37,7 +40,10 @@ const summary = (s) => ({ id: s.id, status: s.status, fileName: s.fileName, tota
 // =========== School side: the school always comes from req.user.schoolId ===========
 export function registerStudentPortal(portal) {
   portal.get('/sessions', async (_req, res, next) => {
-    try { res.json({ items: await prisma.examinationSession.findMany({ where: { status: { not: 'PLANNED' } }, orderBy: { year: 'desc' }, include: { subjects: { include: { subject: { select: { code: true, name: true } } } } } }) }); } catch (e) { next(e); }
+    try {
+      const items = await prisma.examinationSession.findMany({ where: { status: { not: 'PLANNED' } }, orderBy: { year: 'desc' }, include: { subjects: { include: { subject: { select: { code: true, name: true } } } } } });
+      res.json({ items: items.map((s) => ({ ...s, acceptsEntries: !registrationClosedReason(s) })) });
+    } catch (e) { next(e); }
   });
 
   portal.get('/student-template', async (req, res, next) => {
@@ -55,7 +61,8 @@ export function registerStudentPortal(portal) {
       if (!req.file) throw new HttpError(400, 'Choose a file to upload.');
       const session = await prisma.examinationSession.findUnique({ where: { id: sessionId } });
       if (!session) throw new HttpError(404, 'Examination session not found.');
-      if (session.status !== 'REGISTRATION_OPEN') throw new HttpError(400, 'Registration is not open for this session.');
+      const closed = registrationClosedReason(session);
+      if (closed) throw new HttpError(400, closed);
       const schoolId = req.user.schoolId;
       const latest = await prisma.candidateSubmission.findFirst({ where: { schoolId, sessionId }, orderBy: { submittedAt: 'desc' } });
       if (latest && ['APPROVED', 'UNDER_REVIEW'].includes(latest.status))
@@ -101,20 +108,24 @@ export function registerStudentPortal(portal) {
 export function registerStudentStaff(staff) {
   staff.get('/submissions', requirePermission('students.view'), async (req, res, next) => {
     try {
-      const where = {};
-      if (req.query.status) where.status = String(req.query.status);
+      const where = statusFilter(req, SubmissionStatus);
+      const { skip, take, page, pageSize } = paging(req);
       if (req.query.sessionId) where.sessionId = String(req.query.sessionId);
       if (req.query.schoolId) where.schoolId = String(req.query.schoolId);
-      const items = await prisma.candidateSubmission.findMany({ where, orderBy: { submittedAt: 'desc' }, take: 200, include: { session: true, school: true } });
-      res.json({ items: items.map(summary) });
+      const [items, total] = await Promise.all([
+        prisma.candidateSubmission.findMany({ where, orderBy: [{ submittedAt: 'desc' }, { id: 'asc' }], skip, take, include: { session: true, school: true } }),
+        prisma.candidateSubmission.count({ where }),
+      ]);
+      res.json({ items: items.map(summary), total, page, pageSize });
     } catch (e) { next(e); }
   });
 
   staff.get('/submissions/:id', requirePermission('students.view'), async (req, res, next) => {
     try {
-      const s = await prisma.candidateSubmission.findUnique({ where: { id: req.params.id }, include: { session: true, school: true, records: { orderBy: { rowNumber: 'asc' }, take: 1000 } } });
+      const { skip, take, page, pageSize } = paging(req, 100);
+      const s = await prisma.candidateSubmission.findUnique({ where: { id: req.params.id }, include: { session: true, school: true, records: { orderBy: { rowNumber: 'asc' }, skip, take } } });
       if (!s) throw new HttpError(404, 'Submission not found.');
-      res.json({ ...summary(s), records: s.records.map((r) => ({ rowNumber: r.rowNumber, data: r.raw, errors: r.errors, isValid: r.isValid })) });
+      res.json({ ...summary(s), page, pageSize, records: s.records.map((r) => ({ rowNumber: r.rowNumber, data: r.raw, errors: r.errors, isValid: r.isValid })) });
     } catch (e) { next(e); }
   });
 
@@ -159,14 +170,14 @@ export function registerStudentStaff(staff) {
   // Official student register (internal only).
   staff.get('/candidates', requirePermission('students.view'), async (req, res, next) => {
     try {
-      const p = Math.max(1, Number(req.query.page) || 1), size = Math.min(100, Number(req.query.pageSize) || 20);
+      const { skip, take, page: p, pageSize: size } = paging(req, 20);
       const q = String(req.query.q || '').trim();
       const where = {};
       if (req.query.sessionId) where.sessionId = String(req.query.sessionId);
       if (req.query.schoolId) where.schoolId = String(req.query.schoolId);
       if (q) where.OR = [{ fullName: { contains: q, mode: 'insensitive' } }, { registrationNumber: { contains: q, mode: 'insensitive' } }];
       const [items, total] = await Promise.all([
-        prisma.candidate.findMany({ where, orderBy: { fullName: 'asc' }, skip: (p - 1) * size, take: size, include: { school: { select: { name: true, code: true } } } }),
+        prisma.candidate.findMany({ where, orderBy: { fullName: 'asc' }, skip, take, include: { school: { select: { name: true, code: true } } } }),
         prisma.candidate.count({ where }),
       ]);
       res.json({ items, total, page: p, pageSize: size });

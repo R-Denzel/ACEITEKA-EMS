@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { allSchools, api } from '../api';
+import { allSchools, api, query } from '../api';
 import { useAuth } from '../auth';
 import PageHeader from '../components/PageHeader';
+import Pager from '../components/Pager';
 import StatusBadge from '../components/StatusBadge';
 
 // ---------- School: My Results ----------
@@ -39,6 +40,35 @@ const REPLACEABLE = ['DRAFT', 'SUBMITTED_FOR_CHECK', 'CHANGES_REQUIRED', 'REJECT
 const LABEL = { SUBMITTED_FOR_CHECK: 'Waiting to be checked', CHECKED: 'Checked, waiting for approval', APPROVED: 'Approved, not yet sent', RELEASED: 'Sent to schools', CHANGES_REQUIRED: 'Changes Required', REJECTED: 'Rejected' };
 const Tag = ({ s }) => <span className="rounded-full bg-page px-2.5 py-0.5 text-xs font-semibold text-navy">{LABEL[s] || s}</span>;
 
+// ---------- Corrections waiting for a decision ----------
+function Corrections({ onChange }) {
+  const { user, can } = useAuth();
+  const [list, setList] = useState(null);
+  const [error, setError] = useState('');
+  const load = (page = list?.page) => api(`/result-corrections${query({ pending: 1, page })}`).then(setList).catch((e) => setError(e.message));
+  useEffect(() => { load(1); }, []);
+  async function decide(c, action) {
+    setError('');
+    try { await api(`/result-corrections/${c.id}/${action}`, { method: 'POST', body: {} }); onChange(); } catch (e) { setError(e.message); }
+    load();
+  }
+  if (!error && !list?.items.length) return null;
+  return (
+    <section className="card mb-6 text-sm">
+      <h2 className="font-semibold text-navy">Corrections waiting for approval ({list?.total ?? 0})</h2>
+      {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
+      <div className="mt-3 overflow-x-auto"><table className="w-full text-left">
+        <thead className="bg-page text-slate"><tr><th className="p-2">Student</th><th className="p-2">Subject</th><th className="p-2">Change</th><th className="p-2">Reason</th><th className="p-2">Requested by</th><th className="p-2"></th></tr></thead>
+        <tbody>{list?.items.map((c) => (
+          <tr key={c.id} className="border-t border-line"><td className="p-2">{c.result.candidate.fullName}<div className="font-mono text-xs text-slate">{c.result.candidate.registrationNumber}</div></td>
+            <td className="p-2 font-mono">{c.result.batch.subjectCode}{c.result.batch.paperCode ? ` / ${c.result.batch.paperCode}` : ''}</td><td className="p-2">{c.oldMark} to {c.newMark}</td><td className="p-2">{c.reason}</td><td className="p-2">{c.requestedBy || '—'}</td>
+            <td className="p-2">{can('results.approve') && c.correctedById !== user.id && <div className="flex gap-2"><button type="button" className="btn-primary" onClick={() => decide(c, 'approve')}>Approve</button><button type="button" className="btn-ghost" onClick={() => decide(c, 'reject')}>Reject</button></div>}</td></tr>))}</tbody>
+      </table></div>
+      <Pager data={list} onPage={load} />
+    </section>
+  );
+}
+
 // ---------- Staff: Check and Approve Results ----------
 function StaffResults() {
   const { user, can } = useAuth();
@@ -57,9 +87,10 @@ function StaffResults() {
   const [find, setFind] = useState('');
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
-  const load = () => api('/result-batches').then((d) => setList(d.items)).catch((e) => setError(e.message));
+  const [filter, setFilter] = useState({ status: '', sessionId: '' });
+  const load = (page = list?.page) => api(`/result-batches${query({ ...filter, page })}`).then(setList).catch((e) => setError(e.message));
+  useEffect(() => { load(1); }, [filter]);
   useEffect(() => {
-    load();
     api('/sessions').then((d) => {
       setSessions(d.items);
       if (d.items[0]) setForm((f) => ({ ...f, sessionId: d.items[0].id }));
@@ -137,7 +168,8 @@ function StaffResults() {
     } catch (e) { setError(e.message); }
   }
   async function correct(r) {
-    const newMark = prompt(`New mark for ${r.registrationNumber} (currently ${r.mark}):`); if (newMark == null) return;
+    const newMark = prompt(`New mark for ${r.registrationNumber} (currently ${r.mark}, highest ${open.maxMark}):`); if (newMark == null) return;
+    if (!/^\d+$/.test(newMark.trim())) return setError('Enter the new mark as a whole number.');
     const reason = prompt('Reason for the correction:'); if (!reason) return;
     try { await api('/result-corrections', { method: 'POST', body: { resultId: r.id, newMark: Number(newMark), reason } }); setMsg('Correction requested. A different approver must approve it.'); } catch (e) { setError(e.message); }
   }
@@ -240,24 +272,28 @@ function StaffResults() {
             <table className="w-full text-left"><thead className="bg-page text-slate"><tr><th className="p-2">Number</th><th className="p-2">Name</th><th className="p-2">School</th><th className="p-2">Mark</th><th className="p-2"></th></tr></thead>
               <tbody>{open.results.map((r) => <tr key={r.id} className="border-t border-line"><td className="p-2 font-mono">{r.registrationNumber}</td><td className="p-2">{r.fullName}</td><td className="p-2">{r.school}</td><td className="p-2">{r.mark}</td><td className="p-2">{['APPROVED', 'RELEASED'].includes(st) && can('results.enter') && <button className="text-teal underline" onClick={() => correct(r)}>Correct</button>}</td></tr>)}</tbody></table>
           </div>
-          {open.matching > open.pageSize && (
-            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-              <span className="text-slate">{(open.page - 1) * open.pageSize + 1} to {Math.min(open.page * open.pageSize, open.matching)} of {open.matching}</span>
-              <button type="button" className="btn-ghost" disabled={open.page <= 1} onClick={() => fetchOpen(open.id, open.page - 1, open.q)}>Previous</button>
-              <button type="button" className="btn-ghost" disabled={open.page * open.pageSize >= open.matching} onClick={() => fetchOpen(open.id, open.page + 1, open.q)}>Next</button>
-            </div>
-          )}
+          <Pager data={{ ...open, total: open.matching }} onPage={(page) => fetchOpen(open.id, page, open.q)} />
         </div>
       )}
+      <Corrections onChange={() => open && fetchOpen(open.id, open.page, open.q)} />
+      <div className="mb-3 flex flex-wrap gap-3">
+        <select className="field w-auto" value={filter.status} onChange={(e) => setFilter({ ...filter, status: e.target.value })} aria-label="Filter results by status">
+          <option value="">All statuses</option>{Object.entries(LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        <select className="field w-auto" value={filter.sessionId} onChange={(e) => setFilter({ ...filter, sessionId: e.target.value })} aria-label="Filter results by session">
+          <option value="">All sessions</option>{sessions.map((s) => <option key={s.id} value={s.id}>{s.name} {s.year}</option>)}
+        </select>
+      </div>
       <div className="card overflow-x-auto p-0">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-line bg-page text-slate"><tr><th className="p-3">School</th><th className="p-3">Subject / paper</th><th className="p-3">Session</th><th className="p-3">Marks</th><th className="p-3">Status</th><th className="p-3"></th></tr></thead>
           <tbody>
-            {list?.map((b) => (<tr key={b.id} className="border-b border-line last:border-0"><td className="p-3">{b.schoolName || 'All schools'}</td><td className="p-3 font-mono">{b.subjectCode}{b.paperCode ? ` / ${b.paperCode}` : ''}</td><td className="p-3">{b.session.name} {b.session.year}</td><td className="p-3">{b.resultCount}</td><td className="p-3"><Tag s={b.status} /></td><td className="p-3"><button className="btn-ghost" onClick={() => show(b.id)}>Open</button></td></tr>))}
-            {list?.length === 0 && <tr><td colSpan="6" className="p-6 text-center text-slate">No results have been entered yet.</td></tr>}
+            {list?.items.map((b) => (<tr key={b.id} className="border-b border-line last:border-0"><td className="p-3">{b.schoolName || 'All schools'}</td><td className="p-3 font-mono">{b.subjectCode}{b.paperCode ? ` / ${b.paperCode}` : ''}</td><td className="p-3">{b.session.name} {b.session.year}</td><td className="p-3">{b.resultCount}</td><td className="p-3"><Tag s={b.status} /></td><td className="p-3"><button className="btn-ghost" onClick={() => show(b.id)}>Open</button></td></tr>))}
+            {list?.items.length === 0 && <tr><td colSpan="6" className="p-6 text-center text-slate">No results match.</td></tr>}
           </tbody>
         </table>
       </div>
+      <Pager data={list} onPage={load} />
     </>
   );
 }

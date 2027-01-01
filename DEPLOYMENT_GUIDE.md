@@ -178,6 +178,10 @@ Expected result:
 ## 11. Production notes
 
 - The embedded PostgreSQL used in development is not suitable for production.
+- Registration opening and closing dates are whole days in East Africa Time. Schools can send students from the start of the opening day to the end of the closing day.
+- Five wrong passwords for one account from one address block that address for that account for 15 minutes. Other addresses are not affected. An administrator's password reset clears the block. These counts are kept in the API process, so a restart clears them, and several API processes would each keep their own.
+- The address comes from the web server's `X-Forwarded-For` header. Keep exactly one proxy in front of the API, as in the Nginx example, or everyone may appear to share one address.
+- Excel files are read in a separate thread, two at a time, each with up to 512 MB of memory. Give the server at least 2 GB.
 - The production API is designed to run separately from the frontend static build.
 - For larger deployments, add a managed PostgreSQL service, database backups, alerting, and log collection.
 - Password reset links are emailed when the `SMTP_` settings are present. In development without them, links print to the server log.

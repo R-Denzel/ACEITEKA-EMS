@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { prisma } from '../db.js';
 import { authenticate, requirePermission, requireOwnPassword, staffOnly, schoolOnly, HttpError } from '../middleware.js';
 import { logActivity } from '../audit.js';
+import { paging } from '../paging.js';
+import { clearFailures } from '../signInGuard.js';
 import { registerAdmin } from './admin.js';
 import { registerStudentStaff, registerStudentPortal } from './students.js';
 import { registerCommunicationStaff, registerCommunicationPortal } from './communication.js';
@@ -18,9 +20,8 @@ staffRouter.use(authenticate, requireOwnPassword);
 const oneTimePassword = z.string().min(10, 'Use at least 10 characters.').regex(/[A-Za-z]/, 'Include a letter.').regex(/[0-9]/, 'Include a number.');
 
 const page = (req) => {
-  const p = Math.max(1, Number(req.query.page) || 1);
-  const size = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20));
-  return { skip: (p - 1) * size, take: size, p, size };
+  const { skip, take, page: p, pageSize: size } = paging(req, 20);
+  return { skip, take, p, size };
 };
 
 // ---------- Staff area (internal ACEITEKA users only) ----------
@@ -115,6 +116,7 @@ staff.post('/users/:id/reset-password', requirePermission('users.manage'), async
       prisma.userSession.deleteMany({ where: { userId: user.id } }),
       prisma.passwordReset.deleteMany({ where: { userId: user.id, usedAt: null } }),
     ]);
+    clearFailures(user.email);
     await logActivity(req, 'password.reset_by_admin', { entity: 'User', entityId: user.id });
     res.json({ ok: true });
   } catch (e) { next(e); }
