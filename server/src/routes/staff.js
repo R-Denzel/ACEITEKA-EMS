@@ -104,11 +104,14 @@ staff.patch('/users/:id/active', requirePermission('users.manage'), async (req, 
 staff.get('/activity-history', requirePermission('activity.view'), async (req, res, next) => {
   try {
     const { skip, take, p, size } = page(req);
+    const where = req.query.action ? { action: String(req.query.action) } : {};
     const [items, total] = await Promise.all([
-      prisma.activityLog.findMany({ skip, take, orderBy: { createdAt: 'desc' } }),
-      prisma.activityLog.count(),
+      prisma.activityLog.findMany({ where, skip, take, orderBy: { createdAt: 'desc' } }),
+      prisma.activityLog.count({ where }),
     ]);
-    res.json({ items, total, page: p, pageSize: size });
+    const users = await prisma.user.findMany({ where: { id: { in: [...new Set(items.map((i) => i.userId).filter(Boolean))] } }, select: { id: true, fullName: true, email: true } });
+    const byId = new Map(users.map((u) => [u.id, u]));
+    res.json({ items: items.map((i) => ({ ...i, userName: byId.get(i.userId)?.fullName ?? null, userEmail: byId.get(i.userId)?.email ?? null })), total, page: p, pageSize: size });
   } catch (e) { next(e); }
 });
 

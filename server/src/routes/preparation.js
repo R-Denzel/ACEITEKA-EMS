@@ -5,7 +5,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { prisma } from '../db.js';
 import { requirePermission, HttpError } from '../middleware.js';
-import { logActivity } from '../audit.js';
+import { logActivity, recordAccess } from '../audit.js';
 
 const materialDir = () => path.resolve(process.env.UPLOAD_DIR || path.join(process.cwd(), 'uploads'), 'exam-materials');
 const materialUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 2 } });
@@ -64,10 +64,17 @@ function documentKind(file) {
   return null;
 }
 
-async function sendMaterial(res, fileKey, fileName, mimeType) {
+// Every download of an exam paper or marking guide goes through here, so none can skip the record.
+async function sendMaterial(req, res, item, kind, via) {
+  const [fileKey, fileName, mimeType] = kind === 'script'
+    ? [item.scriptKey, item.scriptName, item.scriptMimeType] : [item.guideKey, item.guideName, item.guideMimeType];
   let data;
   try { data = await fs.readFile(path.join(materialDir(), fileKey)); }
   catch { throw new HttpError(404, 'The examination document could not be found.'); }
+  await recordAccess(req, 'exam_materials.downloaded', {
+    entity: 'ExamMaterialSubmission', entityId: item.id,
+    after: { kind, via, fileName, sessionId: item.sessionId, subjectCode: item.subjectCode },
+  });
   res.setHeader('Content-Type', mimeType);
   res.setHeader('Content-Disposition', `attachment; filename="${fileName.replace(/[^\w.\- ]/g, '_')}"`);
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -245,8 +252,7 @@ export function registerPreparationStaff(staff) {
       if (!['script', 'guide'].includes(req.params.kind)) throw new HttpError(404, 'Examination document not found.');
       const item = await prisma.examMaterialSubmission.findUnique({ where: { id: req.params.id } });
       if (!item) throw new HttpError(404, 'Examination material submission not found.');
-      const isScript = req.params.kind === 'script';
-      await sendMaterial(res, isScript ? item.scriptKey : item.guideKey, isScript ? item.scriptName : item.guideName, isScript ? item.scriptMimeType : item.guideMimeType);
+      await sendMaterial(req, res, item, req.params.kind, 'review');
     } catch (e) { next(e); }
   });
 }
@@ -376,8 +382,7 @@ export function registerPrinterPortal(staff) {
       if (!['script', 'guide'].includes(req.params.kind)) throw new HttpError(404, 'Examination document not found.');
       const item = await prisma.examMaterialSubmission.findFirst({ where: { id: req.params.id, status: 'APPROVED' } });
       if (!item) throw new HttpError(404, 'Approved examination material not found.');
-      const isScript = req.params.kind === 'script';
-      await sendMaterial(res, isScript ? item.scriptKey : item.guideKey, isScript ? item.scriptName : item.guideName, isScript ? item.scriptMimeType : item.guideMimeType);
+      await sendMaterial(req, res, item, req.params.kind, 'print');
     } catch (e) { next(e); }
   });
 }
