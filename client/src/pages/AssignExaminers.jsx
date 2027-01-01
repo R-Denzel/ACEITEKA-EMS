@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { allPages, api } from '../api';
 import { useAuth } from '../auth';
 import PageHeader from '../components/PageHeader';
 
@@ -13,7 +13,7 @@ export default function AssignExaminers() {
   const [error, setError] = useState('');
   const loadAssignments = () => api('/examiner-appointments').then((d) => setItems(d.items));
   useEffect(() => {
-    api('/examiner-profiles').then((d) => setProfiles(d.items));
+    allPages('/examiner-profiles').then((d) => setProfiles(d.items));
     api('/sessions').then((d) => { setSessions(d.items); if (d.items[0]) setForm((f) => ({ ...f, sessionId: d.items[0].id })); });
     loadAssignments().catch((e) => setError(e.message));
   }, []);

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Clock3, FileWarning, Upload } from 'lucide-react';
-import { api } from '../api';
+import { api, query } from '../api';
 import { useAuth } from '../auth';
 import PageHeader from '../components/PageHeader';
+import Pager from '../components/Pager';
 import StatusBadge, { STATUS_LABELS } from '../components/StatusBadge';
 
 const ErrorRows = ({ rows }) => (
@@ -44,7 +45,7 @@ function SchoolEntries() {
   useEffect(() => {
     api('/school-portal/sessions')
       .then((data) => {
-        const openSessions = data.items.filter((session) => session.status === 'REGISTRATION_OPEN');
+        const openSessions = data.items.filter((session) => session.acceptsEntries);
         setSessions(openSessions);
         if (openSessions[0]) setSessionId(openSessions[0].id);
       })
@@ -89,7 +90,7 @@ function SchoolEntries() {
       <form onSubmit={send} className="card mb-6 grid gap-4 sm:grid-cols-3">
         <label className="text-sm font-medium">Examination session
           <select className="field mt-1" value={sessionId} onChange={(e) => setSessionId(e.target.value)}>{sessions.map((s) => <option key={s.id} value={s.id}>{s.name} {s.year}</option>)}</select>
-          {sessions.length === 0 && <span className="text-xs text-slate">Registration is not open yet.</span>}
+          {sessions.length === 0 && <span className="text-xs text-slate">Registration is not open at the moment.</span>}
         </label>
         <label className="text-sm font-medium sm:col-span-2">File (CSV or Excel .xlsx, up to 5 MB)
           <input className="field mt-1" type="file" accept=".csv,.xlsx" onChange={(e) => setFile(e.target.files[0])} />
@@ -153,9 +154,10 @@ function StaffEntries() {
   const [open, setOpen] = useState(null);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
-  const load = () => api(`/submissions${status ? `?status=${status}` : ''}`).then((d) => setList(d.items)).catch((e) => setError(e.message));
-  useEffect(() => { load(); }, [status]);
-  const show = (id) => { setNote(''); setError(''); api(`/submissions/${id}`).then(setOpen); };
+  const load = (page = list?.page) => api(`/submissions${query({ status, page })}`).then(setList).catch((e) => setError(e.message));
+  useEffect(() => { load(1); }, [status]);
+  const fetchOpen = (id, page) => api(`/submissions/${id}${query({ page })}`).then(setOpen).catch((e) => setError(e.message));
+  const show = (id) => { setNote(''); setError(''); return fetchOpen(id); };
   async function act(action) {
     setError('');
     try { await api(`/submissions/${open.id}/${action}`, { method: 'POST', body: { note } }); await load(); await show(open.id); } catch (e) { setError(e.message); }
@@ -174,6 +176,11 @@ function StaffEntries() {
           <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold text-navy">{open.school.name}: {open.fileName}</h2><StatusBadge status={open.status} /></div>
           <p className="mt-1 text-sm text-slate">{open.totalRecords} students, {open.invalidRecords} with errors.</p>
           {open.records.some((r) => !r.isValid) && <ErrorRows rows={open.records.filter((r) => !r.isValid)} />}
+          <div className="mt-3 max-h-96 overflow-auto rounded-md border border-line">
+            <table className="w-full text-left text-sm"><thead className="sticky top-0 bg-page text-slate"><tr><th className="p-2">Number</th><th className="p-2">Name</th><th className="p-2">Date of birth</th><th className="p-2">Gender</th><th className="p-2">Subjects</th></tr></thead>
+              <tbody>{open.records.map((r) => <tr key={r.rowNumber} className="border-t border-line"><td className="p-2 font-mono">{r.data.registration_number}</td><td className="p-2">{r.data.full_name}</td><td className="p-2">{r.data.date_of_birth}</td><td className="p-2">{r.data.gender}</td><td className="p-2 font-mono text-xs">{r.data.subjects}</td></tr>)}</tbody></table>
+          </div>
+          <Pager data={{ ...open, total: open.totalRecords }} onPage={(page) => fetchOpen(open.id, page)} />
           {actionable && (
             <div className="mt-4 space-y-3">
               <label className="block text-sm font-medium">Note to the school (needed if you return or reject)<input className="field mt-1" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Explain what needs to change" /></label>
@@ -191,11 +198,12 @@ function StaffEntries() {
         <table className="w-full text-left text-sm">
           <thead className="border-b border-line bg-page text-slate"><tr><th className="p-3">School</th><th className="p-3">Session</th><th className="p-3">Students</th><th className="p-3">Sent</th><th className="p-3">Status</th><th className="p-3"></th></tr></thead>
           <tbody>
-            {list?.map((s) => (<tr key={s.id} className="border-b border-line last:border-0"><td className="p-3">{s.school.name}</td><td className="p-3">{s.session.name} {s.session.year}</td><td className="p-3">{s.totalRecords}</td><td className="p-3 text-xs">{new Date(s.submittedAt).toLocaleString()}</td><td className="p-3"><StatusBadge status={s.status} /></td><td className="p-3"><button className="btn-ghost" onClick={() => show(s.id)}>Open</button></td></tr>))}
-            {list?.length === 0 && <tr><td colSpan="6" className="p-6 text-center text-slate">No entries match. Entries appear here when schools upload them.</td></tr>}
+            {list?.items.map((s) => (<tr key={s.id} className="border-b border-line last:border-0"><td className="p-3">{s.school.name}</td><td className="p-3">{s.session.name} {s.session.year}</td><td className="p-3">{s.totalRecords}</td><td className="p-3 text-xs">{new Date(s.submittedAt).toLocaleString()}</td><td className="p-3"><StatusBadge status={s.status} /></td><td className="p-3"><button className="btn-ghost" onClick={() => show(s.id)}>Open</button></td></tr>))}
+            {list?.items.length === 0 && <tr><td colSpan="6" className="p-6 text-center text-slate">No entries match. Entries appear here when schools upload them.</td></tr>}
           </tbody>
         </table>
       </div>
+      <Pager data={list} onPage={load} />
     </>
   );
 }

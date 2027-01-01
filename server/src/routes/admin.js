@@ -13,6 +13,34 @@ const sessionBody = z.object({
 }).refine((d) => !d.registrationOpens || !d.registrationCloses || d.registrationCloses > d.registrationOpens,
   { message: 'Registration must close after it opens.', path: ['registrationCloses'] });
 
+// Students, marks and papers refer to a subject by its code, so a code in use must not change or disappear.
+async function subjectUse(code, sessionId) {
+  const where = { subjectCode: code, ...(sessionId ? { sessionId } : {}) };
+  const found = await Promise.all([
+    prisma.candidate.findFirst({ where: { subjectCodes: { has: code }, ...(sessionId ? { sessionId } : {}) }, select: { id: true } }),
+    prisma.resultBatch.findFirst({ where, select: { id: true } }),
+    prisma.examMaterialSubmission.findFirst({ where, select: { id: true } }),
+    prisma.examinerNomination.findFirst({ where, select: { id: true } }),
+    prisma.examinerAppointment.findFirst({ where, select: { id: true } }),
+  ]);
+  return found.some(Boolean);
+}
+
+async function checkSubjectChange(before, { code, maxMark, papers }) {
+  if (code && code !== before.code && await subjectUse(before.code))
+    throw new HttpError(409, `The code ${before.code} is already used by students, examiners, exam papers or marks, so it cannot be changed. You can still change the subject name.`);
+  if (maxMark && maxMark < before.maxMark) {
+    const above = await prisma.result.count({ where: { mark: { gt: maxMark }, batch: { subjectCode: before.code, session: { status: { not: 'COMPLETED' } } } } });
+    if (above) throw new HttpError(409, `${above} mark(s) already entered are higher than ${maxMark}. Correct them before lowering the highest mark.`);
+  }
+  if (papers) {
+    const used = await prisma.resultBatch.findMany({ where: { subjectCode: before.code, session: { status: { not: 'COMPLETED' } } }, distinct: ['paperCode'], select: { paperCode: true } });
+    const allowed = new Set(papers.length ? papers.map((p) => p.code) : ['']);
+    if (used.some((b) => !allowed.has(b.paperCode)))
+      throw new HttpError(409, 'Marks have already been entered for the current papers of this subject, so they cannot be renamed, removed or added to a subject that had none.');
+  }
+}
+
 export function registerAdmin(staff) {
   // ----- Examination sessions -----
   staff.get('/sessions', requirePermission('schools.view'), async (_req, res, next) => {
@@ -32,25 +60,33 @@ export function registerAdmin(staff) {
     try {
       const before = await prisma.examinationSession.findUnique({ where: { id: req.params.id } });
       if (!before) throw new HttpError(404, 'Session not found.');
-      const data = sessionBody.parse({ name: before.name, year: before.year, ...req.body });
+      // Checked together with the saved values, but only what was sent is changed.
+      const dates = Object.fromEntries(['registrationOpens', 'registrationCloses', 'examStarts', 'examEnds'].map((k) => [k, before[k]?.toISOString()]));
+      const body = req.body ?? {};
+      const data = Object.fromEntries(Object.entries(sessionBody.parse({ name: before.name, year: before.year, ...dates, ...body })).filter(([k]) => Object.hasOwn(body, k)));
       const s = await prisma.examinationSession.update({ where: { id: before.id }, data });
       await logActivity(req, 'session.updated', { entity: 'ExaminationSession', entityId: s.id, before, after: s });
       res.json(s);
-    } catch (e) { next(e); }
+    } catch (e) { next(e.code === 'P2002' ? new HttpError(409, 'A session with this name and year already exists.') : e); }
   });
 
   staff.put('/sessions/:id/subjects', requirePermission('sessions.manage'), async (req, res, next) => {
     try {
       const { subjectIds } = z.object({ subjectIds: z.array(z.string()) }).parse(req.body);
       const id = req.params.id;
-      if (!(await prisma.examinationSession.findUnique({ where: { id } }))) throw new HttpError(404, 'Session not found.');
+      const session = await prisma.examinationSession.findUnique({ where: { id }, include: { subjects: { include: { subject: true } } } });
+      if (!session) throw new HttpError(404, 'Session not found.');
+      const removed = session.subjects.filter((s) => !subjectIds.includes(s.subjectId)).map((s) => s.subject.code);
+      const inUse = [];
+      for (const code of removed) if (await subjectUse(code, id)) inUse.push(code);
+      if (inUse.length) throw new HttpError(409, `These subjects cannot be removed because students, examiners, exam papers or marks in this session already use them: ${inUse.join(', ')}.`);
       await prisma.$transaction([
         prisma.sessionSubject.deleteMany({ where: { sessionId: id } }),
-        prisma.sessionSubject.createMany({ data: subjectIds.map((subjectId) => ({ sessionId: id, subjectId })) }),
+        prisma.sessionSubject.createMany({ data: [...new Set(subjectIds)].map((subjectId) => ({ sessionId: id, subjectId })) }),
       ]);
       await logActivity(req, 'session.subjects_changed', { entity: 'ExaminationSession', entityId: id, after: { subjectIds } });
       res.json({ ok: true });
-    } catch (e) { next(e); }
+    } catch (e) { next(e.code === 'P2003' ? new HttpError(400, 'One of the chosen subjects no longer exists. Reload the page and try again.') : e); }
   });
 
   // ----- Subjects and subject groups -----
@@ -89,6 +125,7 @@ export function registerAdmin(staff) {
       if (!before) throw new HttpError(404, 'Subject not found.');
       const parsed = subjectBody.partial().parse(req.body);
       const { papers, ...data } = parsed;
+      await checkSubjectChange(before, parsed);
       const s = await prisma.$transaction(async (tx) => {
         if (papers) await tx.subjectPaper.deleteMany({ where: { subjectId: before.id } });
         return tx.subject.update({

@@ -2,9 +2,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
+import { NominationStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../db.js';
 import { requirePermission, HttpError } from '../middleware.js';
+import { paging, statusFilter } from '../paging.js';
 import { logActivity } from '../audit.js';
 
 // Documents are kept on private disk storage, never in a public folder. They are only ever
@@ -113,11 +115,15 @@ export function registerExaminerPortal(portal) {
 export function registerExaminerStaff(staff) {
   staff.get('/nominations', requirePermission('examiners.review'), async (req, res, next) => {
     try {
-      const where = {};
-      if (req.query.status) where.status = String(req.query.status);
+      const where = statusFilter(req, NominationStatus);
+      const { skip, take, page, pageSize } = paging(req);
       if (req.query.sessionId) where.sessionId = String(req.query.sessionId);
       if (req.query.schoolId) where.schoolId = String(req.query.schoolId);
-      res.json({ items: (await prisma.examinerNomination.findMany({ where, orderBy: { createdAt: 'desc' }, take: 200, include })).map(summary) });
+      const [items, total] = await Promise.all([
+        prisma.examinerNomination.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip, take, include }),
+        prisma.examinerNomination.count({ where }),
+      ]);
+      res.json({ items: items.map(summary), total, page, pageSize });
     } catch (e) { next(e); }
   });
 
@@ -184,7 +190,12 @@ export function registerExaminerStaff(staff) {
     try {
       const q = String(req.query.q || '').trim();
       const where = q ? { OR: [{ fullName: { contains: q, mode: 'insensitive' } }, { email: { contains: q, mode: 'insensitive' } }] } : {};
-      res.json({ items: await prisma.examinerProfile.findMany({ where, orderBy: { fullName: 'asc' }, take: 200 }) });
+      const { skip, take, page, pageSize } = paging(req);
+      const [items, total] = await Promise.all([
+        prisma.examinerProfile.findMany({ where, orderBy: [{ fullName: 'asc' }, { id: 'asc' }], skip, take }),
+        prisma.examinerProfile.count({ where }),
+      ]);
+      res.json({ items, total, page, pageSize });
     } catch (e) { next(e); }
   });
 

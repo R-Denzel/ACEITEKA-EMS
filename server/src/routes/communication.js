@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { prisma } from '../db.js';
 import { requirePermission, HttpError } from '../middleware.js';
+import { paging } from '../paging.js';
 import { logActivity } from '../audit.js';
 import { csvEscape } from '../studentFile.js';
 
@@ -33,6 +34,18 @@ const announcementBody = z.object({
   }
 });
 const messageBody = z.object({ subject: z.string().trim().min(3, 'Enter a subject.').max(150), body: z.string().trim().min(3, 'Enter your message.').max(5000) });
+
+// One page of messages for a view, with totals over all of them. fromSchool says which side the reader's incoming messages come from.
+async function messagePage(req, where, incomingFromSchool) {
+  const views = { all: {}, received: { fromSchool: incomingFromSchool }, unread: { fromSchool: incomingFromSchool, readAt: null }, sent: { fromSchool: !incomingFromSchool } };
+  const view = Object.hasOwn(views, String(req.query.view)) ? views[req.query.view] : {};
+  const { skip, take, page, pageSize } = paging(req);
+  const [items, total, all, unread, sent] = await Promise.all([
+    prisma.message.findMany({ where: { ...where, ...view }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip, take }),
+    ...[view, views.all, views.unread, views.sent].map((v) => prisma.message.count({ where: { ...where, ...v } })),
+  ]);
+  return { items, rest: { total, page, pageSize, unread, counts: { total: all, unread, sent } } };
+}
 
 async function reportSummary(sessionId) {
   if (!sessionId) throw new HttpError(400, 'Choose an examination session.');
@@ -106,10 +119,10 @@ export function registerCommunicationStaff(staff) {
   staff.get('/messages', requirePermission('announcements.manage'), async (req, res, next) => {
     try {
       const where = req.query.schoolId ? { schoolId: String(req.query.schoolId) } : {};
-      const items = await prisma.message.findMany({ where, orderBy: { createdAt: 'desc' }, take: 200 });
+      const { items, rest } = await messagePage(req, where, true);
       const schools = await prisma.school.findMany({ where: { id: { in: [...new Set(items.map((m) => m.schoolId))] } }, select: { id: true, name: true } });
       const name = Object.fromEntries(schools.map((s) => [s.id, s.name]));
-      res.json({ items: items.map((m) => ({ ...m, schoolName: name[m.schoolId] })) });
+      res.json({ items: items.map((m) => ({ ...m, schoolName: name[m.schoolId] })), ...rest });
     } catch (e) { next(e); }
   });
   staff.post('/messages', requirePermission('announcements.manage'), async (req, res, next) => {
@@ -172,8 +185,8 @@ export function registerCommunicationPortal(portal) {
 
   portal.get('/messages', async (req, res, next) => {
     try {
-      const items = await prisma.message.findMany({ where: { schoolId: req.user.schoolId }, orderBy: { createdAt: 'desc' }, take: 200 });
-      res.json({ items: items.map((m) => ({ id: m.id, subject: m.subject, body: m.body, fromSchool: m.fromSchool, readAt: m.readAt, createdAt: m.createdAt })), unread: items.filter((m) => !m.fromSchool && !m.readAt).length });
+      const { items, rest } = await messagePage(req, { schoolId: req.user.schoolId }, false);
+      res.json({ items: items.map((m) => ({ id: m.id, subject: m.subject, body: m.body, fromSchool: m.fromSchool, readAt: m.readAt, createdAt: m.createdAt })), ...rest });
     } catch (e) { next(e); }
   });
   portal.post('/messages', async (req, res, next) => {

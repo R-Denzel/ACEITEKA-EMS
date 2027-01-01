@@ -506,16 +506,24 @@ model Result {
   @@unique([batchId, candidateId])
 }
 
+enum CorrectionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REPLACED
+}
+
 model ResultCorrection {
-  id            String   @id @default(cuid())
+  id            String           @id @default(cuid())
   resultId      String
   oldMark       Int?
   newMark       Int?
   reason        String
   correctedById String
   approvedById  String?
-  createdAt     DateTime @default(now())
-  result        Result   @relation(fields: [resultId], references: [id])
+  status        CorrectionStatus @default(PENDING)
+  createdAt     DateTime         @default(now())
+  result        Result           @relation(fields: [resultId], references: [id])
 }
 
 model ResultDistributionSchool {

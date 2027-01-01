@@ -1,40 +1,32 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Mail, Send, Inbox, CheckCheck } from 'lucide-react';
-import { allSchools, api } from '../api';
+import { allSchools, api, query } from '../api';
 import { useAuth } from '../auth';
 import PageHeader from '../components/PageHeader';
+import Pager from '../components/Pager';
 
 const VIEW_OPTIONS = { all: 'All', unread: 'Unread', sent: 'Sent', received: 'Received' };
 
 export default function Messages() {
   const { user } = useAuth();
   const school = user.userType === 'SCHOOL';
-  const [items, setItems] = useState([]);
+  const [list, setList] = useState(null);
   const [schools, setSchools] = useState([]);
   const [view, setView] = useState('all');
   const [form, setForm] = useState({ schoolId: '', subject: '', body: '' });
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
 
-  const load = () => api(school ? '/school-portal/messages' : '/messages').then((d) => setItems(d.items || [])).catch((e) => setError(e.message));
+  const load = (page = list?.page) => api(`${school ? '/school-portal' : ''}/messages${query({ view, page })}`).then(setList).catch((e) => setError(e.message));
 
+  useEffect(() => { load(1); }, [view]);
   useEffect(() => {
-    load();
     if (!school) allSchools().then((d) => setSchools(d.items)).catch(() => {});
   }, []);
 
   const incoming = (m) => (school ? !m.fromSchool : m.fromSchool);
-  const filtered = useMemo(() => {
-    const list = items || [];
-    switch (view) {
-      case 'unread': return list.filter((m) => incoming(m) && !m.readAt);
-      case 'sent': return list.filter((m) => !incoming(m));
-      case 'received': return list.filter((m) => incoming(m));
-      default: return list;
-    }
-  }, [items, view, school]);
-
-  const summary = useMemo(() => ({ total: items.length, unread: items.filter((m) => incoming(m) && !m.readAt).length, sent: items.filter((m) => !incoming(m)).length }), [items, school]);
+  const items = list?.items ?? [];
+  const summary = list?.counts ?? { total: 0, unread: 0, sent: 0 };
 
   async function send(e) {
     e.preventDefault(); setError(''); setDone('');
@@ -78,7 +70,7 @@ export default function Messages() {
       </div>
 
       <div className="space-y-3">
-        {filtered.map((m) => (
+        {items.map((m) => (
           <article key={m.id} className={`card ${incoming(m) && !m.readAt ? 'border-teal bg-teal/5' : ''}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -94,8 +86,9 @@ export default function Messages() {
             </div>
           </article>
         ))}
-        {filtered.length === 0 && <div className="card text-slate">No messages in this view yet.</div>}
+        {list && items.length === 0 && <div className="card text-slate">No messages in this view yet.</div>}
       </div>
+      <Pager data={list} onPage={load} />
     </>
   );
 }

@@ -29,6 +29,8 @@ export class HttpError extends Error {
   constructor(status, message, details) { super(message); this.status = status; this.details = details; }
 }
 
+export const SCHOOL_OFF = 'Your school has been switched off in this system. Please contact ACEITEKA.';
+
 // Loads the user, roles and permissions fresh from the database on every request,
 // so deactivated accounts and permission changes take effect immediately.
 export async function authenticate(req, _res, next) {
@@ -39,11 +41,12 @@ export async function authenticate(req, _res, next) {
     try { payload = jwt.verify(token, secret()); } catch { throw new HttpError(401, 'Your session has ended. Please sign in again.'); }
     const session = payload.sid && await prisma.userSession.findUnique({
       where: { id: payload.sid },
-      include: { user: { include: { roles: { include: { role: { include: { permissions: { include: { permission: true } } } } } } } } },
+      include: { user: { include: { school: { select: { isActive: true } }, roles: { include: { role: { include: { permissions: { include: { permission: true } } } } } } } } },
     });
     if (!session || session.expiresAt < new Date()) throw new HttpError(401, 'Your session has ended. Please sign in again.');
     const { user } = session;
     if (!user || !user.isActive) throw new HttpError(401, 'This account is not active.');
+    if (user.school && !user.school.isActive) throw new HttpError(401, SCHOOL_OFF);
     req.user = {
       sessionId: session.id, id: user.id, email: user.email, fullName: user.fullName, userType: user.userType,
       schoolId: user.schoolId, mustChangePassword: user.mustChangePassword,

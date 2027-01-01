@@ -1,10 +1,9 @@
-import ExcelJS from 'exceljs';
-import { Readable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
 import { createWorker } from 'tesseract.js';
 import englishModel from '@tesseract.js-data/eng';
 import { HttpError } from './middleware.js';
+import { parseExcel } from './excel.js';
 
 const UCE_SUBJECTS = [
   ['112', 'English'], ['208', 'Literature in English'], ['223', 'CRE'], ['241', 'History'],
@@ -21,101 +20,7 @@ export function sniffOfficialEntryFile(buffer) {
   return null;
 }
 
-function normalizedName(value) {
-  return String(value || '').trim().toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-}
-
-function cellText(value) {
-  if (value == null) return '';
-  if (typeof value === 'object') return String(value.text ?? value.result ?? '').trim();
-  return String(value).trim();
-}
-
-function paperCount(value) {
-  const parsed = Number(cellText(value).replace(/,/g, ''));
-  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
-}
-
-export async function extractUaceWorkbook(buffer) {
-  const workbook = new ExcelJS.Workbook();
-  try {
-    await workbook.xlsx.read(Readable.from(buffer));
-  } catch {
-    throw new HttpError(400, 'We could not read this Excel file. Please upload the official UACE workbook as .xlsx.');
-  }
-
-  const sheets = ['ARTS', 'SCIENCES'].map((name) => workbook.getWorksheet(name));
-  if (sheets.some((sheet) => !sheet)) {
-    throw new HttpError(400, 'The workbook must contain both official ARTS and SCIENCES sheets.');
-  }
-
-  const titleText = sheets.flatMap((sheet) => [1, 2].map((row) => sheet.getRow(row).values.map(cellText).join(' '))).join(' ');
-  const year = titleText.match(/\b20\d{2}\b/)?.[0];
-  if (!year) throw new HttpError(400, 'The UACE workbook year could not be identified from its title.');
-
-  const records = new Map();
-  for (const sheet of sheets) {
-    let schoolColumn = 0;
-    for (let rowNumber = 1; rowNumber <= 5 && !schoolColumn; rowNumber++) {
-      sheet.getRow(rowNumber).eachCell((cell, column) => {
-        if (cellText(cell.value).toUpperCase() === 'SCHOOL NAME') schoolColumn = column;
-      });
-    }
-    if (!schoolColumn) throw new HttpError(400, `The ${sheet.name} sheet is missing the SCHOOL NAME column.`);
-
-    const subjectsByColumn = new Map();
-    for (let column = schoolColumn + 1; column <= sheet.columnCount; column++) {
-      const heading = cellText(sheet.getRow(2).getCell(column).value);
-      const paperNumber = paperCount(sheet.getRow(3).getCell(column).value);
-      const match = heading.match(/^(.+?)\s*\(([^()]+)\)\s*$/);
-      if (match && paperNumber !== null && paperNumber > 0) {
-        subjectsByColumn.set(column, {
-          code: match[2].trim().toUpperCase(),
-          name: match[1].trim(),
-          paperNumber,
-        });
-      }
-    }
-
-    for (let rowNumber = 4; rowNumber <= sheet.rowCount; rowNumber++) {
-      const schoolName = cellText(sheet.getRow(rowNumber).getCell(schoolColumn).value);
-      if (!schoolName || schoolName.toUpperCase() === 'SCHOOL NAME') continue;
-      const key = normalizedName(schoolName);
-      if (!key || key === 'total entries') continue;
-
-      let record = records.get(key);
-      if (!record) {
-        record = { schoolName, centreName: null, centreNumber: null, totalCandidates: null, district: null, zone: null, subjects: [], warnings: [] };
-        records.set(key, record);
-      }
-
-      for (const [column, subject] of subjectsByColumn) {
-        const count = paperCount(sheet.getRow(rowNumber).getCell(column).value);
-        if (count === null) continue;
-        let subjectRecord = record.subjects.find((item) => item.code === subject.code);
-        if (!subjectRecord) {
-          subjectRecord = { code: subject.code, name: subject.name, entries: null, papers: [] };
-          record.subjects.push(subjectRecord);
-        }
-        const existing = subjectRecord.papers.find((paper) => paper.number === subject.paperNumber);
-        if (existing && existing.count !== count) {
-          record.warnings.push(`Conflicting ${sheet.name} totals for ${subject.code} paper ${subject.paperNumber}; verify against the source form.`);
-        } else if (!existing) {
-          subjectRecord.papers.push({ number: subject.paperNumber, count });
-        }
-      }
-    }
-  }
-
-  const parsed = [...records.values()].filter((record) => record.subjects.some((subject) => subject.papers.some((paper) => paper.count > 0)));
-  if (!parsed.length) throw new HttpError(400, 'No school entry totals were found in the ARTS or SCIENCES sheets.');
-  for (const record of parsed) {
-    record.subjects = record.subjects.filter((subject) => subject.papers.some((paper) => paper.count > 0));
-    record.subjects.sort((a, b) => a.code.localeCompare(b.code));
-    for (const subject of record.subjects) subject.papers.sort((a, b) => a.number - b.number);
-  }
-  return { formType: 'UACE_GENERAL', year: Number(year), records: parsed };
-}
+export const extractUaceWorkbook = (buffer) => parseExcel('uace', buffer);
 
 function uceTemplate() {
   return UCE_SUBJECTS.map(([code, name]) => ({

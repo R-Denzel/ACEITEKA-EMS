@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FileImage, FileSpreadsheet, Plus, Upload } from 'lucide-react';
-import { api } from '../api';
+import { api, query } from '../api';
 import { useAuth } from '../auth';
 import PageHeader from '../components/PageHeader';
-import StatusBadge from '../components/StatusBadge';
+import Pager from '../components/Pager';
+import StatusBadge, { STATUS_LABELS } from '../components/StatusBadge';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -18,6 +19,8 @@ export default function OfficialEntries() {
   const [sessions, setSessions] = useState([]);
   const [sessionId, setSessionId] = useState('');
   const [imports, setImports] = useState([]);
+  const [paging, setPaging] = useState(null);
+  const [status, setStatus] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [file, setFile] = useState(null);
   const [schoolName, setSchoolName] = useState('');
@@ -34,9 +37,9 @@ export default function OfficialEntries() {
   const workbookSelected = file?.name.toLowerCase().endsWith('.xlsx');
   const allRecordsReviewed = !!selected?.records?.length && selected.records.every((record) => record.reviewedData);
 
-  async function loadImports(preferredId = selectedId) {
-    const data = await api(listUrl);
-    setImports(data.items);
+  async function loadImports(preferredId = selectedId, page = paging?.page) {
+    const data = await api(`${listUrl}${isSchool ? '' : query({ status, page })}`);
+    setImports(data.items); setPaging(isSchool ? null : data);
     if (preferredId && data.items.some((item) => item.id === preferredId)) setSelectedId(preferredId);
     else if (!data.items.some((item) => item.id === selectedId)) setSelectedId(data.items[0]?.id || '');
   }
@@ -49,8 +52,8 @@ export default function OfficialEntries() {
         if (available) setSessionId(available.id);
       })
       .catch((err) => setError(err.message));
-    loadImports('').catch((err) => setError(err.message));
   }, []);
+  useEffect(() => { loadImports('', 1).catch((err) => setError(err.message)); }, [status]);
 
   useEffect(() => {
     if (!selected) return;
@@ -80,7 +83,7 @@ export default function OfficialEntries() {
       setFile(null);
       event.target.reset();
       setNotice(`Form recognized. ${data.recordCount} school entr${data.recordCount === 1 ? 'y summary is' : 'y summaries are'} ready for human review.`);
-      await loadImports(data.id);
+      await loadImports(data.id, 1);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -177,6 +180,11 @@ export default function OfficialEntries() {
       <div className="grid gap-6 lg:grid-cols-[minmax(16rem,0.8fr)_minmax(0,2fr)]">
         <section>
           <h2 className="mb-3 font-semibold text-navy">Submitted forms</h2>
+          {!isSchool && (
+            <select className="field mb-3" value={status} onChange={(event) => setStatus(event.target.value)} aria-label="Filter forms by status">
+              <option value="">All statuses</option>{['SUBMITTED', 'CHANGES_REQUIRED', 'APPROVED'].map((key) => <option key={key} value={key}>{STATUS_LABELS[key]}</option>)}
+            </select>
+          )}
           <div className="card space-y-2">
             {imports.map((item) => (
               <button key={item.id} type="button" onClick={() => setSelectedId(item.id)}
@@ -186,8 +194,9 @@ export default function OfficialEntries() {
                 <span className="mt-2 block"><StatusBadge status={item.status} /></span>
               </button>
             ))}
-            {imports.length === 0 && <p className="text-sm text-slate">No official entry forms have been uploaded.</p>}
+            {imports.length === 0 && <p className="text-sm text-slate">{status ? 'No forms match.' : 'No official entry forms have been uploaded.'}</p>}
           </div>
+          <Pager data={paging} onPage={(page) => loadImports('', page).catch((err) => setError(err.message))} />
         </section>
 
         {selected && (
