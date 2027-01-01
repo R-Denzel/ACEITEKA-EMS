@@ -9,9 +9,14 @@ import { parseCsv, sniffType, csvEscape } from '../studentFile.js';
 // Separation of duties: the person who entered cannot check or approve; the checker cannot approve.
 export const MARK_MIN = 0, MARK_MAX = 100;
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1 } });
+// One file must hold every student taking the subject, so this has to cover a whole national subject.
+export const MAX_MARK_ROWS = 100_000;
+// Marks can be replaced until they are checked, and again after they are returned or rejected.
+const REPLACEABLE = ['DRAFT', 'SUBMITTED_FOR_CHECK', 'CHANGES_REQUIRED', 'REJECTED'];
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
 const uploadFile = (req, res, next) => upload.single('file')(req, res, (err) =>
-  next(err ? new HttpError(400, err.code === 'LIMIT_FILE_SIZE' ? 'The file is too large. The limit is 2 MB.' : 'The file could not be uploaded.') : undefined));
+  next(err ? new HttpError(400, err.code === 'LIMIT_FILE_SIZE' ? 'The file is too large. The limit is 10 MB.' : 'The file could not be uploaded.') : undefined));
 
 const anyOf = (...keys) => (req, _res, next) =>
   keys.some((k) => req.user?.permissions.has(k)) ? next() : next(new HttpError(403, 'You do not have permission to do this.'));
@@ -20,6 +25,42 @@ const batchSummary = (b) => ({ id: b.id, status: b.status, subjectCode: b.subjec
   checkedAt: b.checkedAt, approvedAt: b.approvedAt, releasedAt: b.releasedAt, enteredById: b.enteredById, checkedById: b.checkedById, approvedById: b.approvedById,
   session: b.session && { id: b.session.id, name: b.session.name, year: b.session.year },
   resultCount: b._count?.results, schoolsReleasedTo: b.distributions?.length });
+
+// Everything that could create a second set of marks for the same subject and paper waits its turn here.
+const lockMarks = (tx, { sessionId, subjectCode, paperCode }) =>
+  tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${['marks', sessionId, subjectCode, paperCode].join('|')}, 0))`;
+
+/**
+ * Save one set of marks. schoolId null means an upload covering every school.
+ * A student may have only one set of marks per subject and paper, so an all-schools upload
+ * and a single-school entry cannot both be in progress.
+ */
+async function saveMarks({ sessionId, subjectCode, paperCode, schoolId, userId, good }) {
+  const key = { sessionId, subjectCode, paperCode };
+  return prisma.$transaction(async (tx) => {
+    await lockMarks(tx, key);
+    const batches = await tx.resultBatch.findMany({ where: key, orderBy: { createdAt: 'asc' }, select: { id: true, schoolId: true, status: true } });
+    const same = batches.filter((b) => b.schoolId === schoolId);
+    if (same.some((b) => !REPLACEABLE.includes(b.status)))
+      throw new HttpError(409, 'These results are already checked or approved and can no longer be replaced. Use a correction for a single mark.');
+    if (batches.some((b) => b.status !== 'REJECTED' && (schoolId === null ? b.schoolId !== null : b.schoolId === null)))
+      throw new HttpError(409, schoolId === null
+        ? 'Marks for this subject have already been entered for one or more schools. Enter the remaining schools on screen, or have those results rejected before uploading a file for all schools.'
+        : 'A file with marks for all schools has already been uploaded for this subject. Have those results rejected before entering marks for one school.');
+    const data = { status: 'SUBMITTED_FOR_CHECK', enteredById: userId, note: null, checkedById: null, checkedAt: null };
+    let id;
+    if (same.length) {
+      // Prefer the set still in progress over an old rejected one.
+      id = (same.find((b) => b.status !== 'REJECTED') ?? same[0]).id;
+      // The status is checked again as it is changed, in case someone checked these marks in the meantime.
+      const { count } = await tx.resultBatch.updateMany({ where: { id, status: { in: REPLACEABLE } }, data });
+      if (!count) throw new HttpError(409, 'These results have just been checked by someone else and can no longer be replaced.');
+      await tx.result.deleteMany({ where: { batchId: id } });
+    } else id = (await tx.resultBatch.create({ data: { ...key, schoolId, ...data } })).id;
+    await tx.result.createMany({ data: good.map((g) => ({ batchId: id, candidateId: g.candidateId, mark: g.mark })) });
+    return { id, status: data.status };
+  }, { maxWait: 15_000, timeout: 120_000 });
+}
 
 /** Check an uploaded marks sheet against the official student register. Pure function, returns errors per row. */
 export function validateMarks(rows, candidates) {
@@ -146,28 +187,7 @@ export function registerResultsStaff(staff) {
       }
       if (errors.length) return res.status(422).json({ error: `${errors.length} mark problem(s) found. Nothing was saved.`, errors });
 
-      const existing = await prisma.resultBatch.findFirst({
-        where: { sessionId: body.sessionId, schoolId: body.schoolId, subjectCode: body.subjectCode, paperCode: body.paperCode },
-      });
-      if (existing && !['SUBMITTED_FOR_CHECK', 'CHANGES_REQUIRED', 'DRAFT'].includes(existing.status)) {
-        throw new HttpError(409, 'These results are already checked or approved and can no longer be replaced. Use a correction for a single mark.');
-      }
-      const batch = await prisma.$transaction(async (tx) => {
-        let current = existing;
-        if (current) {
-          await tx.result.deleteMany({ where: { batchId: current.id } });
-          current = await tx.resultBatch.update({
-            where: { id: current.id },
-            data: { status: 'SUBMITTED_FOR_CHECK', enteredById: req.user.id, note: null, checkedById: null, checkedAt: null },
-          });
-        } else {
-          current = await tx.resultBatch.create({
-            data: { sessionId: body.sessionId, schoolId: body.schoolId, subjectCode: body.subjectCode, paperCode: body.paperCode, enteredById: req.user.id, status: 'SUBMITTED_FOR_CHECK' },
-          });
-        }
-        await tx.result.createMany({ data: good.map((entry) => ({ batchId: current.id, candidateId: entry.candidateId, mark: entry.mark })) });
-        return current;
-      });
+      const batch = await saveMarks({ sessionId: body.sessionId, subjectCode: body.subjectCode, paperCode: body.paperCode, schoolId: body.schoolId, userId: req.user.id, good });
       await logActivity(req, 'results.entered', {
         entity: 'ResultBatch', entityId: batch.id,
         after: { subjectCode: body.subjectCode, paperCode: body.paperCode, schoolId: body.schoolId, count: good.length, mode: 'manual' },
@@ -186,9 +206,14 @@ export function registerResultsStaff(staff) {
 
   staff.get('/result-batches/:id', view, async (req, res, next) => {
     try {
+      // A subject can have tens of thousands of marks, so they are sent a page at a time.
+      const page = Math.max(1, Math.min(1e6, Math.trunc(Number(req.query.page)) || 1)), pageSize = 200;
+      const q = String(req.query.q || '').trim();
+      const where = q ? { candidate: { OR: [{ fullName: { contains: q, mode: 'insensitive' } }, { registrationNumber: { contains: q, mode: 'insensitive' } }, { school: { name: { contains: q, mode: 'insensitive' } } }] } } : {};
       const b = await prisma.resultBatch.findUnique({
         where: { id: req.params.id },
         include: {
+          _count: { select: { results: true } },
           session: true,
           school: { select: { name: true } },
           distributions: { include: { school: { select: { name: true } } } },
@@ -197,12 +222,14 @@ export function registerResultsStaff(staff) {
               candidate: { select: { registrationNumber: true, fullName: true, school: { select: { name: true } } } },
               corrections: true,
             },
+            where, skip: (page - 1) * pageSize, take: pageSize,
             orderBy: { candidate: { registrationNumber: 'asc' } },
           },
         },
       });
       if (!b) throw new HttpError(404, 'Results not found.');
-      res.json({ ...batchSummary(b), distributions: b.distributions.map((d) => ({ school: d.school.name, releasedAt: d.releasedAt, firstViewedAt: d.firstViewedAt, downloadCount: d.downloadCount })),
+      const matching = await prisma.result.count({ where: { batchId: b.id, ...where } });
+      res.json({ ...batchSummary(b), page, pageSize, matching, distributions: b.distributions.map((d) => ({ school: d.school.name, releasedAt: d.releasedAt, firstViewedAt: d.firstViewedAt, downloadCount: d.downloadCount })),
         results: b.results.map((r) => ({ id: r.id, registrationNumber: r.candidate.registrationNumber, fullName: r.candidate.fullName, school: r.candidate.school.name, mark: r.mark, corrections: r.corrections })) });
     } catch (e) { next(e); }
   });
@@ -222,7 +249,7 @@ export function registerResultsStaff(staff) {
       const ri = header.indexOf('registration_number'), mi = header.indexOf('mark');
       if (ri < 0 || mi < 0) throw new HttpError(400, 'The file must have the columns registration_number and mark.');
       if (rows.length < 2) throw new HttpError(400, 'The file has no marks in it.');
-      if (rows.length > 5001) throw new HttpError(400, 'The file has more than 5000 rows. Please split it.');
+      if (rows.length > MAX_MARK_ROWS + 1) throw new HttpError(400, `The file has more than ${MAX_MARK_ROWS.toLocaleString('en')} rows.`);
 
       const session = await prisma.examinationSession.findUnique({ where: { id: sessionId } });
       if (!session) throw new HttpError(404, 'Examination session not found.');
@@ -231,22 +258,12 @@ export function registerResultsStaff(staff) {
       if (!subject) throw new HttpError(400, 'Choose a valid active subject.');
       if (subject.papers.length && !subject.papers.some((paper) => paper.code === paperCode)) throw new HttpError(400, 'Choose a paper code configured for this subject.');
       if (!subject.papers.length && paperCode) throw new HttpError(400, 'This subject has no papers configured.');
-      const existing = await prisma.resultBatch.findFirst({ where: { sessionId, subjectCode, paperCode, schoolId: null } });
-      if (existing && !['SUBMITTED_FOR_CHECK', 'CHANGES_REQUIRED', 'DRAFT'].includes(existing.status))
-        throw new HttpError(409, 'These results are already checked or approved and can no longer be replaced. Use a correction for a single mark.');
-
       const candidates = (await prisma.candidate.findMany({ where: { sessionId, subjectCodes: { has: subjectCode } }, select: { id: true, registrationNumber: true } }));
       if (candidates.length === 0) throw new HttpError(400, 'No approved students take this subject in this session.');
       const { errors, good } = validateMarks(rows.slice(1).map((r, i) => ({ rowNumber: i + 2, reg: (r[ri] ?? '').trim(), mark: (r[mi] ?? '').trim() })), candidates);
       if (errors.length) return res.status(422).json({ error: `${errors.length} problem(s) found. Nothing was saved. Fix the file and upload it again.`, errors: errors.slice(0, 500) });
 
-      const batch = await prisma.$transaction(async (tx) => {
-        let b = existing;
-        if (b) { await tx.result.deleteMany({ where: { batchId: b.id } }); b = await tx.resultBatch.update({ where: { id: b.id }, data: { status: 'SUBMITTED_FOR_CHECK', enteredById: req.user.id, note: null, checkedById: null, checkedAt: null } }); }
-        else b = await tx.resultBatch.create({ data: { sessionId, subjectCode, paperCode, enteredById: req.user.id, status: 'SUBMITTED_FOR_CHECK' } });
-        await tx.result.createMany({ data: good.map((g) => ({ batchId: b.id, candidateId: g.candidateId, mark: g.mark })) });
-        return b;
-      });
+      const batch = await saveMarks({ sessionId, subjectCode, paperCode, schoolId: null, userId: req.user.id, good });
       await logActivity(req, 'results.entered', { entity: 'ResultBatch', entityId: batch.id, after: { subjectCode, paperCode, count: good.length } });
       res.status(201).json({ id: batch.id, status: batch.status, count: good.length });
     } catch (e) { next(e); }
@@ -279,10 +296,16 @@ export function registerResultsStaff(staff) {
       if (b.status !== 'APPROVED') throw new HttpError(409, 'Only approved results can be sent to schools.');
       const rows = await prisma.result.findMany({ where: { batchId: b.id }, select: { candidate: { select: { schoolId: true } } } });
       const schoolIds = [...new Set(rows.map((r) => r.candidate.schoolId))];
-      await prisma.$transaction([
-        prisma.resultDistributionSchool.createMany({ data: schoolIds.map((schoolId) => ({ batchId: b.id, schoolId })), skipDuplicates: true }),
-        prisma.resultBatch.update({ where: { id: b.id }, data: { status: 'RELEASED', releasedById: req.user.id, releasedAt: new Date() } }),
-      ]);
+      await prisma.$transaction(async (tx) => {
+        // Also protects against double sets of marks saved before entry was limited to one.
+        await lockMarks(tx, b);
+        const clash = await tx.resultBatch.findFirst({ where: {
+          id: { not: b.id }, sessionId: b.sessionId, subjectCode: b.subjectCode, paperCode: b.paperCode, status: 'RELEASED',
+          ...(b.schoolId === null ? {} : { OR: [{ schoolId: null }, { schoolId: b.schoolId }] }) } });
+        if (clash) throw new HttpError(409, 'Different marks for this subject have already been sent to one or more of these schools. Use a correction to change a mark.');
+        await tx.resultDistributionSchool.createMany({ data: schoolIds.map((schoolId) => ({ batchId: b.id, schoolId })), skipDuplicates: true });
+        await tx.resultBatch.update({ where: { id: b.id }, data: { status: 'RELEASED', releasedById: req.user.id, releasedAt: new Date() } });
+      });
       await logActivity(req, 'results.released', { entity: 'ResultBatch', entityId: b.id, after: { schools: schoolIds.length } });
       res.json({ ok: true, schools: schoolIds.length });
     } catch (e) { next(e); }

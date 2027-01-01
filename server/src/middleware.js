@@ -8,13 +8,20 @@ const secret = () => {
   return s;
 };
 
-export const signToken = (userId) => jwt.sign({ sub: userId }, secret(), { expiresIn: '8h' });
+const SESSION_HOURS = 8;
+
+// The cookie only works while its UserSession row exists, so signing out or changing a password really ends it.
+export async function startSession(userId) {
+  await prisma.userSession.deleteMany({ where: { userId, expiresAt: { lt: new Date() } } });
+  const session = await prisma.userSession.create({ data: { userId, expiresAt: new Date(Date.now() + SESSION_HOURS * 60 * 60 * 1000) } });
+  return jwt.sign({ sub: userId, sid: session.id }, secret(), { expiresIn: `${SESSION_HOURS}h` });
+}
 
 export const cookieOptions = () => ({
   httpOnly: true,
   sameSite: 'lax',
   secure: process.env.NODE_ENV === 'production',
-  maxAge: 8 * 60 * 60 * 1000,
+  maxAge: SESSION_HOURS * 60 * 60 * 1000,
   path: '/',
 });
 
@@ -30,13 +37,15 @@ export async function authenticate(req, _res, next) {
     if (!token) throw new HttpError(401, 'Please sign in to continue.');
     let payload;
     try { payload = jwt.verify(token, secret()); } catch { throw new HttpError(401, 'Your session has ended. Please sign in again.'); }
-    const user = await prisma.user.findUnique({
-      where: { id: payload.sub },
-      include: { roles: { include: { role: { include: { permissions: { include: { permission: true } } } } } } },
+    const session = payload.sid && await prisma.userSession.findUnique({
+      where: { id: payload.sid },
+      include: { user: { include: { roles: { include: { role: { include: { permissions: { include: { permission: true } } } } } } } } },
     });
+    if (!session || session.expiresAt < new Date()) throw new HttpError(401, 'Your session has ended. Please sign in again.');
+    const { user } = session;
     if (!user || !user.isActive) throw new HttpError(401, 'This account is not active.');
     req.user = {
-      id: user.id, email: user.email, fullName: user.fullName, userType: user.userType,
+      sessionId: session.id, id: user.id, email: user.email, fullName: user.fullName, userType: user.userType,
       schoolId: user.schoolId, mustChangePassword: user.mustChangePassword,
       roles: user.roles.map((r) => r.role.key),
       permissions: new Set(user.roles.flatMap((r) => r.role.permissions.map((p) => p.permission.key))),
@@ -44,6 +53,10 @@ export async function authenticate(req, _res, next) {
     next();
   } catch (e) { next(e); }
 }
+
+// Someone on a one-time password can only choose their own password, whatever page or tool they use.
+export const requireOwnPassword = (req, _res, next) =>
+  req.user.mustChangePassword ? next(new HttpError(403, 'Please choose your own password before you continue.')) : next();
 
 export const requirePermission = (...keys) => (req, _res, next) => {
   if (!req.user || !keys.every((k) => req.user.permissions.has(k))) return next(new HttpError(403, 'You do not have permission to do this.'));

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { KeyRound, Plus, UserPlus } from 'lucide-react';
-import { api } from '../api';
+import { allSchools, api } from '../api';
+import { useAuth } from '../auth';
 import PageHeader from '../components/PageHeader';
 
 const ROLES = [
@@ -16,6 +17,7 @@ function tempPassword() {
 }
 
 export default function Accounts() {
+  const { user: me } = useAuth();
   const [users, setUsers] = useState([]);
   const [schools, setSchools] = useState([]);
   const [form, setForm] = useState(null);
@@ -23,7 +25,7 @@ export default function Accounts() {
   const [error, setError] = useState('');
 
   const load = () => api('/users').then((d) => setUsers(d.items)).catch((e) => setError(e.message));
-  useEffect(() => { load(); api('/schools?pageSize=100').then((d) => setSchools(d.items)).catch(() => {}); }, []);
+  useEffect(() => { load(); allSchools().then((d) => setSchools(d.items)).catch(() => {}); }, []);
   const schoolName = (id) => schools.find((s) => s.id === id)?.name || '';
 
   async function save(e) {
@@ -36,6 +38,13 @@ export default function Accounts() {
 
   async function toggle(u) {
     try { await api(`/users/${u.id}/active`, { method: 'PATCH', body: { isActive: !u.isActive } }); load(); } catch (err) { setError(err.message); }
+  }
+
+  async function resetPassword(u) {
+    if (!confirm(`Reset the password for ${u.fullName}? They will be signed out everywhere and must use the new one-time password.`)) return;
+    setError(''); setCreated(null);
+    const password = tempPassword();
+    try { await api(`/users/${u.id}/reset-password`, { method: 'POST', body: { password } }); setCreated({ email: u.email, password, reset: true }); window.scrollTo({ top: 0 }); } catch (err) { setError(err.message); }
   }
 
   const openForm = (roleKey = 'registration_officer') => {
@@ -62,7 +71,7 @@ export default function Accounts() {
       {error && <p role="alert" className="mb-3 text-red-700">{error}</p>}
       {created && (
         <div role="status" className="card mb-6 border-teal">
-          <p className="font-semibold text-navy">Account created for {created.email}</p>
+          <p className="font-semibold text-navy">{created.reset ? 'Password reset for' : 'Account created for'} {created.email}</p>
           <p className="mt-1 text-sm">One-time password: <code className="rounded bg-page px-2 py-1 font-mono">{created.password}</code></p>
           <p className="mt-1 text-sm text-slate">Give this to the person in a private message. It is shown only now and cannot be looked up later.</p>
           <button className="btn-ghost mt-2" onClick={() => setCreated(null)}>Done</button>
@@ -88,7 +97,7 @@ export default function Accounts() {
           <tbody>
             {users.map((u) => (
               <tr key={u.id} className="border-b border-line last:border-0"><td className="p-3">{u.fullName}</td><td className="p-3">{u.email}</td><td className="p-3">{u.roles.map((r) => r.role.name).join(', ')}</td><td className="p-3">{schoolName(u.schoolId) || '-'}</td>
-                <td className="p-3">{u.isActive ? 'Active' : 'Switched off'}</td><td className="p-3"><button className="btn-ghost" onClick={() => toggle(u)}>{u.isActive ? 'Switch off' : 'Switch on'}</button></td></tr>))}
+                <td className="p-3">{u.isActive ? 'Active' : 'Switched off'}</td><td className="p-3"><div className="flex flex-wrap gap-2"><button className="btn-ghost" onClick={() => toggle(u)}>{u.isActive ? 'Switch off' : 'Switch on'}</button>{u.id !== me.id && <button className="btn-ghost" onClick={() => resetPassword(u)}>Reset password</button>}</div></td></tr>))}
           </tbody>
         </table>
       </div>

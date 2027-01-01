@@ -2,7 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '../db.js';
-import { authenticate, requirePermission, staffOnly, schoolOnly, HttpError } from '../middleware.js';
+import { authenticate, requirePermission, requireOwnPassword, staffOnly, schoolOnly, HttpError } from '../middleware.js';
 import { logActivity } from '../audit.js';
 import { registerAdmin } from './admin.js';
 import { registerStudentStaff, registerStudentPortal } from './students.js';
@@ -13,7 +13,9 @@ import { registerPreparationStaff, registerSetterPortal, registerPrinterPortal }
 import { registerOfficialEntryPortal, registerOfficialEntryStaff } from './officialEntries.js';
 
 export const staffRouter = Router();
-staffRouter.use(authenticate);
+staffRouter.use(authenticate, requireOwnPassword);
+
+const oneTimePassword = z.string().min(10, 'Use at least 10 characters.').regex(/[A-Za-z]/, 'Include a letter.').regex(/[0-9]/, 'Include a number.');
 
 const page = (req) => {
   const p = Math.max(1, Number(req.query.page) || 1);
@@ -71,7 +73,7 @@ staff.post('/users', requirePermission('users.manage'), async (req, res, next) =
     const body = z.object({
       email: z.string().email('Enter a valid email address.'),
       fullName: z.string().min(2, 'Enter the full name.'),
-      password: z.string().min(10, 'Use at least 10 characters.').regex(/[0-9]/, 'Include a number.'),
+      password: oneTimePassword,
       roleKey: z.string(),
       schoolId: z.string().optional(),
     }).parse(req.body);
@@ -97,6 +99,23 @@ staff.patch('/users/:id/active', requirePermission('users.manage'), async (req, 
     if (req.params.id === req.user.id) throw new HttpError(400, 'You cannot switch off your own account.');
     const user = await prisma.user.update({ where: { id: req.params.id }, data: { isActive } });
     await logActivity(req, isActive ? 'user.activated' : 'user.deactivated', { entity: 'User', entityId: user.id });
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
+// For people who cannot use the emailed link. They must choose their own password at the next sign-in.
+staff.post('/users/:id/reset-password', requirePermission('users.manage'), async (req, res, next) => {
+  try {
+    const { password } = z.object({ password: oneTimePassword }).parse(req.body);
+    if (req.params.id === req.user.id) throw new HttpError(400, 'Use Change Password for your own account.');
+    const user = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!user) throw new HttpError(404, 'Account not found.');
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: user.id }, data: { passwordHash: await bcrypt.hash(password, 12), mustChangePassword: true, failedLogins: 0, lockedUntil: null } }),
+      prisma.userSession.deleteMany({ where: { userId: user.id } }),
+      prisma.passwordReset.deleteMany({ where: { userId: user.id, usedAt: null } }),
+    ]);
+    await logActivity(req, 'password.reset_by_admin', { entity: 'User', entityId: user.id });
     res.json({ ok: true });
   } catch (e) { next(e); }
 });

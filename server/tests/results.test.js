@@ -92,6 +92,9 @@ test('manual mark entry loads only the selected school and saves marks for its r
 });
 
 test('valid marks are saved and wait for checking', async () => {
+  // One school's marks are already in from the previous test, so an all-schools file would be a second set.
+  assert.equal((await enter(A.enterer, csv(['R1,70', 'R2,55', 'R3,88']))).status, 409);
+  await prisma.resultBatch.deleteMany({ where: { sessionId: session.id, subjectCode: 'MATH' } });
   const r = await enter(A.enterer, csv(['R1,70', 'R2,55', 'R3,88']));
   assert.equal(r.status, 201); assert.equal(r.body.status, 'SUBMITTED_FOR_CHECK'); batch = r.body;
 });
