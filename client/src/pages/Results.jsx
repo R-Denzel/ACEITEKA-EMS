@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { allSchools, api } from '../api';
 import { useAuth } from '../auth';
 import PageHeader from '../components/PageHeader';
 import StatusBadge from '../components/StatusBadge';
@@ -35,6 +35,7 @@ function SchoolResults() {
   );
 }
 
+const REPLACEABLE = ['DRAFT', 'SUBMITTED_FOR_CHECK', 'CHANGES_REQUIRED', 'REJECTED'];
 const LABEL = { SUBMITTED_FOR_CHECK: 'Waiting to be checked', CHECKED: 'Checked, waiting for approval', APPROVED: 'Approved, not yet sent', RELEASED: 'Sent to schools', CHANGES_REQUIRED: 'Changes Required', REJECTED: 'Rejected' };
 const Tag = ({ s }) => <span className="rounded-full bg-page px-2.5 py-0.5 text-xs font-semibold text-navy">{LABEL[s] || s}</span>;
 
@@ -53,6 +54,7 @@ function StaffResults() {
   const [file, setFile] = useState(null);
   const [problems, setProblems] = useState(null);
   const [note, setNote] = useState('');
+  const [find, setFind] = useState('');
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const load = () => api('/result-batches').then((d) => setList(d.items)).catch((e) => setError(e.message));
@@ -62,7 +64,7 @@ function StaffResults() {
       setSessions(d.items);
       if (d.items[0]) setForm((f) => ({ ...f, sessionId: d.items[0].id }));
     }).catch((e) => setError(e.message));
-    api('/schools?pageSize=100').then((d) => setSchools(d.items.filter((school) => school.isActive))).catch((e) => setError(e.message));
+    allSchools().then((d) => setSchools(d.items.filter((school) => school.isActive))).catch((e) => setError(e.message));
     api('/subjects').then((d) => setSubjects(d.items.filter((subject) => subject.isActive))).catch((e) => setError(e.message));
   }, []);
   const selectedSession = sessions.find((session) => session.id === form.sessionId);
@@ -90,7 +92,8 @@ function StaffResults() {
     return () => { active = false; };
   }, [form.sessionId, form.schoolId, form.subjectCode, form.paperCode, selectedSubject]);
 
-  const show = (id) => { setNote(''); setError(''); setMsg(''); api(`/result-batches/${id}`).then(setOpen).catch((e) => setError(e.message)); };
+  const fetchOpen = (id, page = 1, q = '') => api(`/result-batches/${id}?${new URLSearchParams({ page, q })}`).then((d) => setOpen({ ...d, q })).catch((e) => setError(e.message));
+  const show = (id) => { setNote(''); setError(''); setMsg(''); setFind(''); fetchOpen(id); };
 
   async function saveManual(e) {
     e.preventDefault(); setError(''); setMsg(''); setManualErrors([]);
@@ -185,7 +188,7 @@ function StaffResults() {
                   <p className="text-sm text-slate">{entry.students.length} registered students. Marks must be whole numbers from 0 to {entry.subject.maxMark}.</p></div>
                 {entry.batch && <Tag s={entry.batch.status} />}
               </div>
-              {entry.batch && !['SUBMITTED_FOR_CHECK', 'CHANGES_REQUIRED', 'DRAFT'].includes(entry.batch.status) && <p role="status" className="mb-3 text-sm text-amber-800">These results are already checked or approved and cannot be replaced. Use the correction process for an individual mark.</p>}
+              {entry.batch && !REPLACEABLE.includes(entry.batch.status) && <p role="status" className="mb-3 text-sm text-amber-800">These results are already checked or approved and cannot be replaced. Use the correction process for an individual mark.</p>}
               {manualErrors.length > 0 && <div className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-800"><ul className="list-disc pl-4">{manualErrors.map((item, index) => <li key={`${item.registrationNumber}-${index}`}>{item.registrationNumber}: {item.message}</li>)}</ul></div>}
               <div className="max-h-[28rem] overflow-auto rounded-md border border-line">
                 <table className="w-full text-left text-sm">
@@ -196,7 +199,7 @@ function StaffResults() {
                   </tr>)}</tbody>
                 </table>
               </div>
-              <button className="btn-primary mt-4" disabled={entry.batch && !['SUBMITTED_FOR_CHECK', 'CHANGES_REQUIRED', 'DRAFT'].includes(entry.batch.status)}>Save marks for checking</button>
+              <button className="btn-primary mt-4" disabled={entry.batch && !REPLACEABLE.includes(entry.batch.status)}>Save marks for checking</button>
             </form>
           )}
           {mode === 'manual' && !entry && form.sessionId && form.schoolId && form.subjectCode && (!selectedSubject?.papers.length || form.paperCode) && <p className="mt-4 text-sm text-slate">Loading registered students…</p>}
@@ -229,10 +232,21 @@ function StaffResults() {
           )}
           {st === 'APPROVED' && can('results.release') && <div className="mt-3"><button className="btn-primary" onClick={() => confirm('Send these results to schools? Each school will see only its own students.') && act('release')}>Send results to schools</button></div>}
           {open.distributions.length > 0 && <div className="mt-3"><div className="font-medium">Sent to</div><ul className="list-disc pl-4 text-slate">{open.distributions.map((d) => <li key={d.school}>{d.school}: {d.firstViewedAt ? 'opened' : 'not opened yet'}, {d.downloadCount} download(s)</li>)}</ul></div>}
+          <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); fetchOpen(open.id, 1, find); }}>
+            <label className="font-medium">Find a student or school<input className="field mt-1" value={find} onChange={(e) => setFind(e.target.value)} /></label>
+            <button className="btn-ghost">Find</button>
+          </form>
           <div className="mt-3 max-h-72 overflow-auto rounded-md border border-line">
             <table className="w-full text-left"><thead className="bg-page text-slate"><tr><th className="p-2">Number</th><th className="p-2">Name</th><th className="p-2">School</th><th className="p-2">Mark</th><th className="p-2"></th></tr></thead>
               <tbody>{open.results.map((r) => <tr key={r.id} className="border-t border-line"><td className="p-2 font-mono">{r.registrationNumber}</td><td className="p-2">{r.fullName}</td><td className="p-2">{r.school}</td><td className="p-2">{r.mark}</td><td className="p-2">{['APPROVED', 'RELEASED'].includes(st) && can('results.enter') && <button className="text-teal underline" onClick={() => correct(r)}>Correct</button>}</td></tr>)}</tbody></table>
           </div>
+          {open.matching > open.pageSize && (
+            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+              <span className="text-slate">{(open.page - 1) * open.pageSize + 1} to {Math.min(open.page * open.pageSize, open.matching)} of {open.matching}</span>
+              <button type="button" className="btn-ghost" disabled={open.page <= 1} onClick={() => fetchOpen(open.id, open.page - 1, open.q)}>Previous</button>
+              <button type="button" className="btn-ghost" disabled={open.page * open.pageSize >= open.matching} onClick={() => fetchOpen(open.id, open.page + 1, open.q)}>Next</button>
+            </div>
+          )}
         </div>
       )}
       <div className="card overflow-x-auto p-0">

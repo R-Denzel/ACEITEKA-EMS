@@ -115,6 +115,21 @@ test('preparation milestones, missing-school reminders and printer materials fol
   assert.equal(downloaded.status, 200);
   assert.match(downloaded.headers['content-type'], /application\/pdf/);
 
+  // Each download, by reviewer or printer, names the person and the document.
+  const records = await prisma.activityLog.findMany({ where: { action: 'exam_materials.downloaded', entityId: materialId }, orderBy: { createdAt: 'asc' } });
+  assert.deepEqual(records.map((r) => [r.after.via, r.after.kind, r.after.fileName]), [['review', 'script', 'math-paper.pdf'], ['print', 'guide', 'math-guide.pdf']]);
+  const history = await agents.examadmin.get('/api/activity-history?action=exam_materials.downloaded');
+  assert.equal(history.body.items[0].userEmail, 'printer@aceiteka.test');
+  assert.ok(history.body.items.every((item) => item.action === 'exam_materials.downloaded'));
+
+  // If the download cannot be recorded, the paper is not handed over.
+  await prisma.$executeRawUnsafe('ALTER TABLE "ActivityLog" RENAME TO "ActivityLog_off"');
+  try {
+    const untraced = await agents.printer.get(`/api/printer/materials/${materialId}/guide`);
+    assert.equal(untraced.status, 500);
+    assert.equal(JSON.stringify(untraced.body).includes('PDF'), false);
+  } finally { await prisma.$executeRawUnsafe('ALTER TABLE "ActivityLog_off" RENAME TO "ActivityLog"'); }
+
   const unauthorizedChange = await agents.school.post(`/api/exam-materials/${materialId}/review`)
     .set('Origin', process.env.CLIENT_URL).send({ status: 'APPROVED' });
   assert.equal(unauthorizedChange.status, 403);

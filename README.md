@@ -12,6 +12,8 @@ npm run dev:client      # terminal 3: web app on http://localhost:5173
 npm test                # API tests (uses the ebmis_test database)
 npm run test:e2e        # browser smoke tests
 ```
+For a real installation, use `npm run db:setup` instead of `db:seed` (see the deployment guide).
+
 Copy `server/.env.example` to `server/.env`. Never commit `.env`.
 
 The interface offers Light and Dark color themes, plus optional repeatable SVG background patterns inspired by Hero Patterns. Both choices are saved in this browser and apply across sign-in, staff, and school pages.
@@ -43,7 +45,7 @@ Password for all: `Demo-Pass-2026`
 - Examination administrators can add subjects and optionally configure Paper 1, Paper 2, and Paper 3 with manually entered paper codes. Subjects can then be added to examination sessions.
 - Users with session-management permission can add an examination session and set its registration dates.
 - Authorized report viewers can download a session summary as CSV. Results entry and approval roles do not receive report access.
-- Results officers choose a session, school, subject, and configured paper to load that school's approved student list and enter marks on screen. Bulk CSV upload remains available; school-specific batches continue through the existing independent check, approval, and release workflow.
+- Results officers choose a session, school, subject, and configured paper to load that school's approved student list and enter marks on screen. Bulk CSV upload for all schools remains available (up to 100,000 students in one file). A subject and paper can have only one set of marks, so use either one file for all schools or entry school by school; school-specific batches continue through the existing independent check, approval, and release workflow.
 
 ## Examination preparation workflows
 

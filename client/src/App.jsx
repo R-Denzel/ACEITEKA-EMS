@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth } from './auth';
 import Layout from './components/Layout';
 import Login from './pages/Login';
@@ -28,11 +28,12 @@ import OfficialEntries from './pages/OfficialEntries';
 const RESULTS_ANY = ['results.enter', 'results.review', 'results.approve', 'results.release'];
 function Protected({ children, permission, anyOf }) {
   const { user, loading, can } = useAuth();
+  const { pathname } = useLocation(); // not window.location: that would not redraw after the redirect, leaving a blank page
   if (anyOf && user && !anyOf.some(can)) return <p className="p-8">You do not have permission to see this page.</p>;
   if (loading) return <p className="p-8 text-slate">Loading…</p>;
   if (!user) return <Navigate to="/login" replace />;
   // A new account must choose its own password before anything else.
-  if (user.mustChangePassword && window.location.pathname !== '/change-password') return <Navigate to="/change-password" replace />;
+  if (user.mustChangePassword && pathname !== '/change-password') return <Navigate to="/change-password" replace />;
   if (permission && !can(permission)) return <p className="p-8">You do not have permission to see this page.</p>;
   return children;
 }

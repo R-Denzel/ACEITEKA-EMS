@@ -21,12 +21,18 @@ CLIENT_URL="https://ebmis.example.com"
 PORT=4000
 NODE_ENV="production"
 UPLOAD_DIR="/var/lib/aceiteka/uploads"
+SMTP_HOST="smtp.example.com"
+SMTP_PORT=587
+SMTP_USER="<mail account>"
+SMTP_PASSWORD="<mail password>"
+MAIL_FROM="ACEITEKA Examination System <noreply@example.com>"
 ```
 
 Notes:
 - `CLIENT_URL` must exactly match the frontend origin used by the browser.
 - `JWT_SECRET` must be strong and unique per environment.
 - Never commit `.env` files to source control.
+- The `SMTP_` settings and `MAIL_FROM` come from your email provider and are used to send password reset links. The connection must be encrypted. Without them, the Forgot Password page asks people to contact the System Administrator, who can reset a password from Staff and School Accounts.
 - `UPLOAD_DIR` must point to a private, persistent directory outside the web server's public document root. If omitted, uploads are stored under `server/uploads`.
 - Official entry-form photos use the bundled English Tesseract model and are processed locally; handwritten counts must be entered and cross-checked by a person before approval. Keep the application dependencies installed with `npm install` so the model package is available. The uploaded originals are stored in the private `UPLOAD_DIR`.
 
@@ -41,15 +47,19 @@ cd server
 npx prisma migrate deploy
 ```
 
-4. Seed only on a fresh environment or when you deliberately want the demo roles and accounts.
+4. Create the roles, permissions and the first System Administrator:
 
 ```bash
-npm run db:seed
+npm run db:setup -- --email you@example.org --name "Your Name"
 ```
 
+The command prints a one-time password, and you choose your own when you first sign in. It creates no demo accounts. Create everyone else from Staff and School Accounts.
+
+Run `npm run db:setup` on its own after each update to refresh the roles and permissions. If the only System Administrator is locked out, run it with `--email you@example.org --reset-password`.
+
 Important:
-- In production, do not use the dev-only demo passwords from the local seed data.
-- Create real administrator accounts after deployment and disable or remove demo accounts.
+- `npm run db:seed` adds demo accounts with a published password. It is for development only, and it is refused when `NODE_ENV` is `production`.
+- Install dependencies (section 4) before running these commands.
 
 ## 4. Install dependencies
 
@@ -107,6 +117,9 @@ server {
   ssl_certificate /etc/letsencrypt/live/ebmis.example.com/fullchain.pem;
   ssl_certificate_key /etc/letsencrypt/live/ebmis.example.com/privkey.pem;
 
+  # Two exam documents of up to 20 MB each are sent in one request. The Nginx default is 1 MB.
+  client_max_body_size 45m;
+
   root /var/www/aceiteka-ebmis/client/dist;
   index index.html;
 
@@ -156,7 +169,7 @@ Expected result:
 
 1. Pull the latest code.
 2. Install dependencies.
-3. Run Prisma migrations.
+3. Run Prisma migrations, then `npm run db:setup` in `server`. Everyone is signed out once by the update that adds `UserSession`.
 4. Build the frontend.
 5. Restart the API process.
 6. Reload the web server or CDN.
@@ -167,4 +180,4 @@ Expected result:
 - The embedded PostgreSQL used in development is not suitable for production.
 - The production API is designed to run separately from the frontend static build.
 - For larger deployments, add a managed PostgreSQL service, database backups, alerting, and log collection.
-- Email sending is not yet wired in the app; reset links print to the server log in development.
+- Password reset links are emailed when the `SMTP_` settings are present. In development without them, links print to the server log.

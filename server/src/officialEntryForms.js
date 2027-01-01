@@ -132,6 +132,8 @@ export async function recognizeOfficialEntryPhoto(buffer, sessionSubjects = []) 
     cachePath: path.join(os.tmpdir(), 'aceiteka-ocr-cache'),
     gzip: englishModel.gzip,
     logger: () => {},
+    // Without this, tesseract.js throws outside any request and the whole API process exits.
+    errorHandler: (error) => console.error('Photo reading failed', error),
   });
 
   let text;
@@ -140,6 +142,8 @@ export async function recognizeOfficialEntryPhoto(buffer, sessionSubjects = []) 
     const result = await worker.recognize(buffer, {}, { text: true });
     text = result.data.text.toUpperCase();
     confidence = Math.round(result.data.confidence);
+  } catch {
+    throw new HttpError(400, 'We could not read this photo. The file may be damaged. Please take a new photo and upload it again.');
   } finally {
     await worker.terminate();
   }

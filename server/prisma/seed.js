@@ -1,5 +1,7 @@
 // Development seed data. DEMO PASSWORDS ARE FOR DEVELOPMENT ONLY - never use them in production.
 import 'dotenv/config';
+import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../src/db.js';
 import { PERMISSIONS, ROLES } from '../src/permissions.js';
@@ -64,7 +66,11 @@ export async function seedDemo() {
   await makeUser('school2@aceiteka.test', 'Hillview Administrator', 'school_admin', b.id);
 }
 
-if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
+  if (process.env.NODE_ENV === 'production') {
+    console.error('Demo accounts use a published password and are refused in production. Run "npm run db:setup" instead.');
+    process.exit(1);
+  }
   await seedAccessControl();
   await seedDemo();
   console.log('Seeded roles, permissions and demo accounts (password for all demo accounts: ' + DEMO_PASSWORD + ')');

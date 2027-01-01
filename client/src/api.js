@@ -18,3 +18,10 @@ export async function api(path, { method = 'GET', body } = {}) {
   if (!res.ok) throw new ApiError(res.status, data.error || 'Something went wrong. Please try again.', data.fields, data.errors);
   return data;
 }
+
+// The server sends at most 100 schools at a time; pick lists need every one.
+export async function allSchools() {
+  const first = await api('/schools?pageSize=100');
+  const rest = await Promise.all(Array.from({ length: Math.ceil(first.total / 100) - 1 }, (_, i) => api(`/schools?pageSize=100&page=${i + 2}`)));
+  return { items: [first, ...rest].flatMap((p) => p.items) };
+}

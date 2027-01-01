@@ -156,6 +156,7 @@ model User {
   createdAt             DateTime                 @default(now())
   updatedAt             DateTime                 @updatedAt
   resetTokens           PasswordReset[]
+  sessions              UserSession[]
   assignedMilestones    PrepMilestone[]          @relation("MilestoneAssignee")
   submittedMaterials    ExamMaterialSubmission[] @relation("MaterialSubmitter")
   reviewedMaterials     ExamMaterialSubmission[] @relation("MaterialReviewer")
@@ -207,6 +208,17 @@ model PasswordReset {
   expiresAt DateTime
   usedAt    DateTime?
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// One row per signed-in browser. Deleting the row ends that sign-in at once.
+model UserSession {
+  id        String   @id @default(cuid())
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 // ---------- Organisation ----------

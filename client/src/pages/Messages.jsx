@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Mail, Send, Inbox, CheckCheck } from 'lucide-react';
-import { api } from '../api';
+import { allSchools, api } from '../api';
 import { useAuth } from '../auth';
 import PageHeader from '../components/PageHeader';
 
@@ -20,7 +20,7 @@ export default function Messages() {
 
   useEffect(() => {
     load();
-    if (!school) api('/schools?pageSize=100').then((d) => setSchools(d.items || [])).catch(() => {});
+    if (!school) allSchools().then((d) => setSchools(d.items)).catch(() => {});
   }, []);
 
   const incoming = (m) => (school ? !m.fromSchool : m.fromSchool);
