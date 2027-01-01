@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -8,6 +9,8 @@ import 'dotenv/config';
 import { PDFDocument } from 'pdf-lib';
 
 process.env.NODE_ENV = 'test';
+// Blank, not deleted, so that loading .env cannot bring real mail settings back.
+process.env.SMTP_HOST = '';
 const testUploadDir = path.join(os.tmpdir(), `aceiteka-data-room-test-${process.pid}`);
 process.env.UPLOAD_DIR = testUploadDir;
 const testDatabaseUrl = new URL(process.env.TEST_DATABASE_URL || process.env.DATABASE_URL);
@@ -247,4 +250,51 @@ test('the exam paper room controls printing, and every room shows its workflow o
   await call('manager', 'post', `/data-rooms/${entryRoom}/lock`, { locked: true, reason: 'Privacy complaint' });
   assert.equal((await call('registration', 'get', `/official-entry-imports/${entry.id}/file`)).status, 423);
   assert.deepEqual((await activityOf(entryRoom)).map((i) => i.action), ['data_room.access_refused', 'data_room.locked', 'official_entries.file_opened']);
+});
+
+test('people are emailed once when they gain access, and a failed email is recorded', async () => {
+  const mails = [];
+  const server = net.createServer((socket) => {
+    let body = null;
+    socket.write('220 test\r\n');
+    socket.on('data', (chunk) => {
+      const text = chunk.toString();
+      if (body !== null) {
+        body += text;
+        if (body.endsWith('\r\n.\r\n')) { mails.push(body.replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))); body = null; socket.write('250 ok\r\n'); }
+      } else if (/^DATA/i.test(text)) { body = ''; socket.write('354 go\r\n'); } else if (/^QUIT/i.test(text)) socket.end('221 bye\r\n'); else socket.write('250 ok\r\n');
+    });
+  });
+  await new Promise((done) => { server.listen(0, '127.0.0.1', done); });
+  const id = await makeRoom({ closesAt: '2097-03-01T06:00:00Z' });
+  await addDocument('manager', `/data-rooms/${id}`, { title: 'Secret paper title' });
+  const waitFor = async (action, count) => {
+    for (let i = 0; i < 50; i++) {
+      const found = (await activityOf(id)).filter((item) => item.action === action);
+      if (found.length >= count) return found;
+      await new Promise((done) => { setTimeout(done, 50); });
+    }
+    throw new Error(`${action} was not recorded ${count} time(s)`);
+  };
+  assert.deepEqual((({ gained, emailing }) => [gained, emailing])((await give(id, 'setter', 'VIEW')).body), [true, false], 'email is not set up yet');
+  Object.assign(process.env, { SMTP_HOST: '127.0.0.1', SMTP_PORT: String(server.address().port), SMTP_ALLOW_PLAINTEXT: 'true', MAIL_FROM: 'noreply@aceiteka.test' });
+  try {
+    assert.equal((await give(id, 'school', 'VIEW')).body.emailing, true);
+    await waitFor('data_room.member_emailed', 1);
+    assert.match(mails[0], /To: school1@aceiteka\.test/);
+    assert.ok(mails[0].includes(`http://localhost:5173/data-rooms/${id}`));
+    assert.match(mails[0], /closes on 1 March 2097 at 09:00 \(East Africa Time\)/);
+    assert.equal(mails[0].includes('Secret paper title'), false);
+
+    assert.equal((await give(id, 'school', 'DOWNLOAD')).body.emailing, false, 'a change of access is not a new invitation');
+    assert.equal((await give(id, 'school', 'DOWNLOAD', at(-1000))).body.emailing, false);
+    assert.equal((await give(id, 'school', 'DOWNLOAD')).body.emailing, true, 'access came back after it had ended');
+    await waitFor('data_room.member_emailed', 2);
+    assert.equal(mails.length, 2);
+
+    await new Promise((done) => { server.close(done); });
+    const failed = await give(id, 'school2', 'VIEW');
+    assert.equal(failed.status, 201, 'a mail problem does not stop access being given');
+    assert.equal((await waitFor('data_room.member_email_failed', 1))[0].details.person, 'Hillview Administrator');
+  } finally { server.close(); process.env.SMTP_HOST = ''; }
 });

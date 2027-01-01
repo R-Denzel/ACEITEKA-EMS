@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../db.js';
 import { requirePermission, HttpError } from '../middleware.js';
 import { logActivity, recordAccess } from '../audit.js';
+import { mailConfigured, sendDataRoomAccess } from '../mail.js';
 import { csvEscape } from '../studentFile.js';
 import { sniffDocument } from './examiners.js';
 import { ensureSystemRooms, memberIsActive, readRoomFile, refuse, removeRoomFile, roomBlock, roomState, storeRoomFile, watermarkPdf } from '../dataRooms.js';
@@ -278,7 +279,15 @@ export function registerDataRoomManager(staff) {
       const member = await prisma.dataRoomMember.upsert({ where, update: data, create: { ...data, roomId: req.room.id, userId: user.id, addedById: req.user.id } });
       await logActivity(req, before ? 'data_room.member_changed' : 'data_room.member_added', { entity: 'DataRoomMember', entityId: member.id, dataRoomId: req.room.id,
         before: before ? { access: before.access, expiresAt: before.expiresAt } : undefined, after: { person: user.fullName, access: member.access, expiresAt: member.expiresAt } });
-      res.status(before ? 200 : 201).json({ id: member.id });
+      // Only tell people who could not get in before. The outcome goes in the room's record, so a failed email is not missed.
+      const gained = memberIsActive(member) && !memberIsActive(before);
+      const emailing = gained && mailConfigured();
+      if (emailing) {
+        const outcome = (action) => logActivity(req, action, { entity: 'DataRoomMember', entityId: member.id, dataRoomId: req.room.id, after: { person: user.fullName } });
+        sendDataRoomAccess(user, req.room, member)
+          .then(() => outcome('data_room.member_emailed'), (e) => { console.error('Data room access email failed', e); return outcome('data_room.member_email_failed'); });
+      }
+      res.status(before ? 200 : 201).json({ id: member.id, gained, emailing });
     } catch (e) { next(e); }
   });
 

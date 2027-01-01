@@ -62,6 +62,7 @@ Examination administrators (`datarooms.manage`) control confidential documents f
 
 - **Shared rooms** send documents to named staff or school accounts. Each person gets view-only, download, or contributor access, with an optional end date, and must accept confidentiality terms first. A document can have its own release time. View-only copies are PDFs marked with the reader's name, email and the time.
 - **Workflow rooms** are created automatically for each session: exam papers and marking guides, official entry forms, and examiner documents. They sit in front of the existing pages. The exam paper room can set when printing may download papers and limit downloads to named printing staff.
+- People are **emailed** when they are given access, or given it again after it ended. The email names the room but never its documents. It uses the `SMTP_` settings; without them the manager is told to let the person know. Whether each email was accepted or failed is in the room's record.
 - Any room can be **locked**, which stops everyone opening its documents.
 - Every opening and every refusal is recorded before a file is sent, and can be exported as CSV. If the record cannot be written, the file is not sent.
 

@@ -28,6 +28,7 @@ const ACTIONS = {
   'data_room.created': 'Created the room', 'data_room.updated': 'Changed the room settings',
   'data_room.locked': 'Locked the room', 'data_room.unlocked': 'Unlocked the room',
   'data_room.member_added': 'Gave access to', 'data_room.member_changed': 'Changed access for', 'data_room.member_removed': 'Removed access for',
+  'data_room.member_emailed': 'Sent the access email to', 'data_room.member_email_failed': 'Could not send the access email to',
   'data_room.terms_accepted': 'Accepted the confidentiality terms',
   'data_room.document_added': 'Added', 'data_room.document_viewed': 'Viewed', 'data_room.document_downloaded': 'Downloaded',
   'data_room.document_withdrawn': 'Withdrew', 'data_room.release_time_changed': 'Changed the release time of',

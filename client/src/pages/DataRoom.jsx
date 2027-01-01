@@ -24,7 +24,7 @@ export default function DataRoom() {
 
   async function run(action, done) {
     setError(''); setNotice('');
-    try { await action(); if (done) setNotice(done); await load(); return true; } catch (e) { setError(messageOf(e)); return false; }
+    try { const result = await action(); if (done) setNotice(typeof done === 'function' ? done(result) : done); await load(); return true; } catch (e) { setError(messageOf(e)); return false; }
   }
   const view = (doc) => run(async () => setViewing({ title: doc.title, url: URL.createObjectURL(await fetchFile(`${path}/documents/${doc.id}/view`)) }));
   const closeViewer = () => { URL.revokeObjectURL(viewing.url); setViewing(null); };
@@ -197,7 +197,8 @@ function People({ room, path, run }) {
 
   async function add(e) {
     e.preventDefault();
-    const ok = await run(() => api(`${path}/members`, { method: 'PUT', body: { userId: form.userId, access: papers ? 'DOWNLOAD' : form.access, expiresAt: toIso(form.expiresAt) } }), 'Access given.');
+    const ok = await run(() => api(`${path}/members`, { method: 'PUT', body: { userId: form.userId, access: papers ? 'DOWNLOAD' : form.access, expiresAt: toIso(form.expiresAt) } }),
+      ({ gained, emailing }) => (emailing ? 'Access given. We are emailing them now.' : gained ? 'Access given. Email is not set up on this system, so please tell them yourself.' : 'Access updated.'));
     if (ok) setForm({ ...form, userId: '' });
   }
 

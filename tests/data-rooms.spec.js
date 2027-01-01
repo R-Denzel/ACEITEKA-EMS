@@ -32,7 +32,7 @@ test('a manager shares an exam with a school, and the school sees it only after 
   await expect(person.locator('option', { hasText: 'St. Mary Administrator' })).toHaveCount(1);
   await person.selectOption({ label: 'St. Mary Administrator (St. Mary Secondary School)' });
   await page.getByRole('button', { name: 'Give access' }).click();
-  await expect(page.getByText('Access given.')).toBeVisible();
+  await expect(page.getByText(/^Access given\./)).toBeVisible();
 
   const school = await (await browser.newContext()).newPage();
   await signIn(school, 'school1@aceiteka.test');

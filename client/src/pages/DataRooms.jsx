@@ -21,7 +21,7 @@ export default function DataRooms() {
   useEffect(() => {
     api(roomsPath(user)).then((data) => {
       setItems(data.items);
-      setSessionId(data.items.find((room) => room.kind !== 'SHARED')?.session?.id || '');
+      setSessionId(data.items.find((room) => room.kind !== 'SHARED' && room.session)?.session.id || '');
     }).catch((e) => setError(e.message));
     if (canManage) api('/sessions').then((data) => setSessions(data.items)).catch((e) => setError(e.message));
   }, []);
@@ -36,8 +36,8 @@ export default function DataRooms() {
   const field = (key) => ({ value: form[key], onChange: (e) => setForm({ ...form, [key]: e.target.value }) });
 
   const shared = (items || []).filter((room) => room.kind === 'SHARED');
-  const workflow = (items || []).filter((room) => room.kind !== 'SHARED');
-  const workflowSessions = [...new Map(workflow.filter((room) => room.session).map((room) => [room.session.id, room.session])).values()];
+  const workflow = (items || []).filter((room) => room.kind !== 'SHARED' && room.session);
+  const workflowSessions = [...new Map(workflow.map((room) => [room.session.id, room.session])).values()];
 
   return (
     <>
@@ -78,7 +78,7 @@ export default function DataRooms() {
             </label>
           </div>
           <div className="grid gap-4 sm:grid-cols-3">
-            {workflow.filter((room) => room.session?.id === sessionId).map((room) => <RoomCard key={room.id} room={room} />)}
+            {workflow.filter((room) => room.session.id === sessionId).map((room) => <RoomCard key={room.id} room={room} />)}
           </div>
         </section>
       )}
