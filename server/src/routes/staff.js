@@ -10,6 +10,7 @@ import { registerCommunicationStaff, registerCommunicationPortal } from './commu
 import { registerResultsStaff, registerResultsPortal } from './results.js';
 import { registerExaminerStaff, registerExaminerPortal } from './examiners.js';
 import { registerPreparationStaff, registerSetterPortal, registerPrinterPortal } from './preparation.js';
+import { registerDataRoomManager, registerDataRoomMember } from './dataRooms.js';
 import { registerOfficialEntryPortal, registerOfficialEntryStaff } from './officialEntries.js';
 
 export const staffRouter = Router();
@@ -209,6 +210,9 @@ registerOfficialEntryStaff(staff);
 registerOfficialEntryPortal(portal);
 registerSetterPortal(staff);
 registerPrinterPortal(staff);
+registerDataRoomManager(staff);
+registerDataRoomMember(staff);
+registerDataRoomMember(portal);
 
 // The portal must be mounted before the staff router, whose staff-only gate would otherwise catch every /api path.
 staffRouter.use('/school-portal', portal);

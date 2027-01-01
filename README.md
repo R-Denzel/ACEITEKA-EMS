@@ -55,3 +55,15 @@ Password for all: `Demo-Pass-2026`
 - **Exam Setter Workspace**: setters upload a script and marking guide for a session subject. PDF and DOCX files up to 20 MB each are accepted.
 
 Uploaded examination materials are stored outside the public web root. Set `UPLOAD_DIR` to a private, persistent directory in production and protect it with appropriate filesystem permissions and backups.
+
+## Data rooms
+
+Examination administrators (`datarooms.manage`) control confidential documents from **Data Rooms**.
+
+- **Shared rooms** send documents to named staff or school accounts. Each person gets view-only, download, or contributor access, with an optional end date, and must accept confidentiality terms first. A document can have its own release time. View-only copies are PDFs marked with the reader's name, email and the time.
+- **Workflow rooms** are created automatically for each session: exam papers and marking guides, official entry forms, and examiner documents. They sit in front of the existing pages. The exam paper room can set when printing may download papers and limit downloads to named printing staff.
+- People are **emailed** when they are given access, or given it again after it ended. The email names the room but never its documents. It uses the `SMTP_` settings; without them the manager is told to let the person know. Whether each email was accepted or failed is in the room's record.
+- Any room can be **locked**, which stops everyone opening its documents.
+- Every opening and every refusal is recorded before a file is sent, and can be exported as CSV. If the record cannot be written, the file is not sent.
+
+On-screen viewing cannot prevent photographs or screenshots; the watermark is there to trace them. Shared files are stored under `UPLOAD_DIR/data-rooms` and checked against their original SHA-256 fingerprint each time they are opened. They are not encrypted by the application, so use an encrypted disk.

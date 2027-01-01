@@ -162,6 +162,8 @@ model User {
   reviewedMaterials     ExamMaterialSubmission[] @relation("MaterialReviewer")
   submittedEntryImports OfficialEntryImport[]    @relation("OfficialEntryUploader")
   reviewedEntryImports  OfficialEntryImport[]    @relation("OfficialEntryReviewer")
+  dataRoomMemberships   DataRoomMember[]
+  dataRoomDocuments     DataRoomDocument[]
 
   @@index([schoolId])
 }
@@ -280,6 +282,7 @@ model ExaminationSession {
   schoolReminders      SessionSchoolReminder[]
   examMaterials        ExamMaterialSubmission[]
   officialEntryImports OfficialEntryImport[]
+  dataRooms            DataRoom[]
   createdAt            DateTime                 @default(now())
 
   @@unique([name, year])
@@ -572,16 +575,96 @@ model UploadedFile {
 }
 
 model ActivityLog {
-  id        String   @id @default(cuid())
-  userId    String?
-  action    String
-  entity    String?
-  entityId  String?
-  before    Json?
-  after     Json?
-  ip        String?
-  createdAt DateTime @default(now())
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  entity     String?
+  entityId   String?
+  // Set on everything that happens in a data room, so a room can show its own record.
+  dataRoomId String?
+  before     Json?
+  after      Json?
+  ip         String?
+  createdAt  DateTime @default(now())
 
+  @@index([dataRoomId, createdAt])
   @@index([entity, entityId])
   @@index([createdAt])
+}
+
+// ---------- Virtual data rooms ----------
+// SHARED rooms are created by staff for named people. The other kinds are created automatically,
+// one per session, and control the documents that an existing workflow already moves.
+enum DataRoomKind {
+  SHARED
+  EXAM_MATERIALS
+  ENTRY_FORMS
+  EXAMINER_DOCUMENTS
+}
+
+enum DataRoomAccess {
+  VIEW
+  DOWNLOAD
+  CONTRIBUTE
+}
+
+model DataRoom {
+  id          String              @id @default(cuid())
+  kind        DataRoomKind        @default(SHARED)
+  // "<kind>:<sessionId>" for automatic rooms, null for shared rooms.
+  systemKey   String?             @unique
+  name        String
+  description String?
+  sessionId   String?
+  opensAt     DateTime?
+  closesAt    DateTime?
+  // EXAM_MATERIALS only: printing staff must also be named as members.
+  namedOnly   Boolean             @default(false)
+  lockedAt    DateTime?
+  lockReason  String?
+  createdById String?
+  createdAt   DateTime            @default(now())
+  session     ExaminationSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  members     DataRoomMember[]
+  documents   DataRoomDocument[]
+
+  @@index([sessionId])
+}
+
+model DataRoomMember {
+  id         String         @id @default(cuid())
+  roomId     String
+  userId     String
+  access     DataRoomAccess @default(VIEW)
+  expiresAt  DateTime?
+  acceptedAt DateTime?
+  addedById  String
+  createdAt  DateTime       @default(now())
+  room       DataRoom       @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@index([userId])
+}
+
+model DataRoomDocument {
+  id             String    @id @default(cuid())
+  roomId         String
+  title          String
+  originalName   String
+  storageKey     String    @unique
+  mimeType       String
+  sizeBytes      Int
+  sha256         String
+  // True when a watermarked copy can be made for on-screen viewing.
+  viewable       Boolean   @default(false)
+  releaseAt      DateTime?
+  withdrawnAt    DateTime?
+  withdrawReason String?
+  uploadedById   String
+  createdAt      DateTime  @default(now())
+  room           DataRoom  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  uploadedBy     User      @relation(fields: [uploadedById], references: [id])
+
+  @@index([roomId, createdAt])
 }

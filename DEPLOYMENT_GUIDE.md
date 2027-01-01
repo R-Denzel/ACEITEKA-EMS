@@ -32,7 +32,7 @@ Notes:
 - `CLIENT_URL` must exactly match the frontend origin used by the browser.
 - `JWT_SECRET` must be strong and unique per environment.
 - Never commit `.env` files to source control.
-- The `SMTP_` settings and `MAIL_FROM` come from your email provider and are used to send password reset links. The connection must be encrypted. Without them, the Forgot Password page asks people to contact the System Administrator, who can reset a password from Staff and School Accounts.
+- The `SMTP_` settings and `MAIL_FROM` come from your email provider and are used to send password reset links and data room access emails. The connection must be encrypted. Without them, the Forgot Password page asks people to contact the System Administrator, who can reset a password from Staff and School Accounts.
 - `UPLOAD_DIR` must point to a private, persistent directory outside the web server's public document root. If omitted, uploads are stored under `server/uploads`.
 - Official entry-form photos use the bundled English Tesseract model and are processed locally; handwritten counts must be entered and cross-checked by a person before approval. Keep the application dependencies installed with `npm install` so the model package is available. The uploaded originals are stored in the private `UPLOAD_DIR`.
 

@@ -23,6 +23,7 @@ Staff roles are assigned by a System Administrator. Roles are additive, so one p
 | reports.view | ✔ | ✔ | ✔ | ✔ | ✔ | ✔ | |
 | users.manage | ✔ | | | | | | |
 | activity.view | ✔ | ✔ | | | | | |
+| datarooms.manage | | ✔ | | | | | |
 | announcements.manage | | ✔ | | | | | |
 | school.portal | | | | | | | ✔ |
 
@@ -30,6 +31,8 @@ Staff roles are assigned by a System Administrator. Roles are additive, so one p
 - School accounts can only reach `/api/school-portal/*`, and the school is taken from their login, never from the request.
 - Staff accounts cannot use the school portal.
 - The person who entered a results batch cannot approve it (to be enforced in the results module).
+- Data room access is given person by person, to staff or school accounts. People who are not in a room cannot tell that it exists. System Administrators create accounts but cannot open data rooms unless they are added.
+- A locked data room cannot be opened by anyone, including the people who manage it.
 - Approving an examiner nomination never creates an appointment.
 
 Planned extra roles (Finance Officer, Marking Coordinator, Printing and Dispatch Officer) are added in Phase 2 with narrow permissions.

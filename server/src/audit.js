@@ -1,8 +1,8 @@
 import { prisma } from './db.js';
 
 // Append-only activity history. There is deliberately no update or delete route for it.
-const writeActivity = (req, action, { entity, entityId, before, after, userId } = {}) => prisma.activityLog.create({
-  data: { userId: userId ?? req?.user?.id ?? null, action, entity, entityId, before, after, ip: req?.ip },
+const writeActivity = (req, action, { entity, entityId, dataRoomId, before, after, userId } = {}) => prisma.activityLog.create({
+  data: { userId: userId ?? req?.user?.id ?? null, action, entity, entityId, dataRoomId, before, after, ip: req?.ip },
 });
 
 export async function logActivity(req, action, details) {

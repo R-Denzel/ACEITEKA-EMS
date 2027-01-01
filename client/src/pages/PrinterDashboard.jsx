@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Download, Printer } from 'lucide-react';
 import { api } from '../api';
 import PageHeader from '../components/PageHeader';
+import FileLink from '../components/FileLink';
 
 export default function PrinterDashboard() {
   const [sessions, setSessions] = useState([]);
@@ -58,6 +59,7 @@ export default function PrinterDashboard() {
       </div>
       {data && (
         <>
+          {data.materialsBlocked && <p role="status" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Exam papers cannot be downloaded now. {data.materialsBlocked}</p>}
           <div className="card mb-6 flex items-center gap-3">
             <div className="rounded-lg bg-navy/5 p-3 text-navy"><Printer size={22} /></div>
             <div><div className="text-sm text-slate">Approved student register</div><div className="text-3xl font-bold text-navy">{data.totalApprovedStudents}</div></div>
@@ -76,8 +78,8 @@ export default function PrinterDashboard() {
                     <td className="p-3"><span className="font-mono">{subject.code}</span><div className="font-medium">{subject.name}</div></td>
                     <td className="p-3 text-xl font-bold text-navy">{subject.candidateCount}</td>
                     {material ? <>
-                      <td className="p-3"><a className="inline-flex items-center gap-1 font-medium text-teal underline" href={`/api/printer/materials/${material.id}/script`}><Download size={14} /> {material.scriptName}</a></td>
-                      <td className="p-3"><a className="inline-flex items-center gap-1 font-medium text-teal underline" href={`/api/printer/materials/${material.id}/guide`}><Download size={14} /> {material.guideName}</a></td>
+                      <td className="p-3">{data.materialsBlocked ? <span className="text-slate">{material.scriptName}</span> : <FileLink className="inline-flex items-center gap-1 font-medium text-teal underline" path={`/printer/materials/${material.id}/script`} fileName={material.scriptName}><Download size={14} /> {material.scriptName}</FileLink>}</td>
+                      <td className="p-3">{data.materialsBlocked ? <span className="text-slate">{material.guideName}</span> : <FileLink className="inline-flex items-center gap-1 font-medium text-teal underline" path={`/printer/materials/${material.id}/guide`} fileName={material.guideName}><Download size={14} /> {material.guideName}</FileLink>}</td>
                     </> : <td className="p-3 text-slate" colSpan="2">Approved materials are not available yet.</td>}
                   </tr>;
                 })}
